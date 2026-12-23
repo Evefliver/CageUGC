@@ -1,210 +1,279 @@
 # CageUGC
 
 [![CI](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml/badge.svg)](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml)
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-CageUGC 0.8.1+20261223.2 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
+CageUGC 是面向 Windows x64 本机子会话的分身桌面与自动化工作台，当前版本为 `1.0.0`。主桌面程序负责连接并显示 Windows 子会话画面，分身工作台在子会话内执行截图、控件读取和键鼠操作。外部 AI 客户端可以通过本地 stdio MCP 调用 54 个工具。
 
-- 仓库地址：<https://github.com/Evefliver/CageUGC>；预编译 Windows x64 包见 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases)。
-- 许可证：主体采用 **MIT + NO CLAUDE（MITNC-1.0）**（`LicenseRef-MITNC-1.0`）——对其他主体给予 MIT 式授权，明确排除 Anthropic 及其关联方/代理/Claude 与爬虫等系统。该许可证属于**源码可用（source-available）**而非 OSI 认证开源许可证，详见下文[许可证与第三方组件](#许可证与第三方组件)。
-- 隐私边界：源码仓库和 Release 压缩包**不包含**本机 `Data/`、`settings.json`、个人绝对路径配置、抓包记录、日志或实机隐私截图。运行后产生的数据只保存在本机解压目录的 `Data/` 下。使用前请阅读 [`使用声明.md`](src/CageUGC/Assets/USAGE-NOTICE.md)。
+**许可证提示**：本项目主体采用 MITNC-1.0（MIT + NO CLAUDE）许可证，明确排除 Anthropic 和 Claude。该许可证针对特定主体设限，属于源码可用（source-available），不符合 OSI 开源定义。使用前请阅读 [LICENSE](LICENSE) 和本文“许可证与第三方组件”一节。
 
-0.8.1 修复部分全新环境首次启动或左下角查看「使用声明」时读取声明文本失败的问题，同时完善离线构建脚本对 Windows 自带 PowerShell 5.1 与不同已装 Windows SDK 版本的支持，并在 CI/发布门禁中加入解压包首次启动 GUI 冒烟。
+本项目由个人维护，与米哈游、Anthropic、Wireshark 或 Npcap 的开发者均无隶属关系。涉及游戏自动化的功能可能触及游戏服务条款，账号风险由使用者自行承担。
 
-0.8.0 加入首次使用声明、按帧连续观察与输入前复核、AI 暂停和专注预览。工具页使用独立布局，设置、协作与分身工作台随宽度调整分栏。见 [0.8.0 使用与操控](docs/DESKTOP-0.8.0.md)。
+## 适用条件与运行限制
 
-0.7.0 在 MCP 中提供分身就绪检查、按页面状态导航、OCR 唯一命中、UIA 流程步骤和六项 GIL 核验。安装、调用与兼容范围见 [0.7.0 自动化说明](docs/AUTOMATION-0.7.0.md)。
+请先确认以下条件，再下载或构建。
 
-## 一键启动
+- **操作系统**：需要支持本机 RDP 子会话的 Windows x64 系统。微软从 Windows 8 和 Windows Server 2012 起引入该功能，详见[微软子会话文档](https://learn.microsoft.com/windows/win32/termserv/child-sessions)。Windows RT、Server Core 2012 和 Hyper-V Server 2012 不支持该功能。本项目的开发与实机验证在 Windows 11 完成。
+- **子会话开关**：程序只调用 `WTSIsChildSessionsEnabled` 检查开关状态，不会替你开启。未开启时连接分身会报 `CG105`。开启方法见下文“快速上手”。
+- **会话数量**：同一台机器同一时间只能有一个已连接的本机子会话。已有子会话被其他客户端占用时，程序报 `CG102`。父会话结束或子会话被注销时，子会话内的程序随之结束。
+- **程序权限**：可执行文件清单为 `asInvoker`，普通用户权限即可启动主界面，不会主动请求 UAC 提权。子会话内无法显示 UAC 授权窗口，锁屏或授权界面下键鼠操作会被拒绝。
+- **自包含运行时**：发布包自带 .NET 10 运行时，解压即可运行，不需要预装 .NET Runtime。包内 OCR 助手 `CageUGC.Ocr.exe` 使用 Windows 自带的 .NET Framework。
 
-1. 双击发布目录里的 **CageUGC-Start.cmd** 打开主桌面页。使用 **连接本机分身** 连接新分身，或用 **迁入已有分身** 在现有分身中打开工作台。也可在设置中选用启动时自动连接。
-2. 点 **复制 MCP 配置**，交给同一台 Windows 上的 AI 客户端。配置使用 `mcp --auto`，会话号变化后仍可使用。也可用 `mcp --session N` 指定工作台会话。
-3. 若任务计划程序启动工作台失败，在已经连接的分身内打开 **CageUGC-Workspace.cmd**。在另一台 Windows 虚拟机或独立 RDP 会话中也可这样启动工作台，AI 客户端需运行在对应的 Windows 环境。
+## 功能说明
 
-直接运行 CageUGC.exe 打开主桌面页。Windows 子会话功能需要已经启用。迁入已有分身时，画面已连接的分身继续使用原预览；已断开的分身则复用原会话恢复画面。关闭连接窗口时，如果本窗口连接的分身桌面仍在运行，会先询问是否注销分身；确认后注销该 Windows 子会话再退出，取消则保留画面。只想释放预览时用工具条的 **断开画面**，分身会话和其中的应用继续运行。窗口按当前显示器工作区和缩放启动，预览尽量占用中间空间。连接后保持分身画面比例。工具条的整理窗口会把分身前台窗口移入可见区域，切换窗口可选应用或发送分身 Alt+Tab。 [Microsoft 子会话文档](https://learn.microsoft.com/zh-cn/windows/win32/termserv/child-sessions)
+### 分身桌面与画面
 
-### 关闭保护与一键注销
+主桌面不带参数运行 `CageUGC.exe` 启动，也可以通过 `--start` 进入一键启动流程。它通过 RDP ActiveX 控件的 `ConnectToChildSession` 属性连接本机子会话，画面窗口标题为 `CageUGC · 分身画面`。已经存在的子会话可以用 `--migrate <会话号>` 迁入。同一解压路径的程序使用互斥锁保证单实例，不同解压路径的副本互不影响进程单例，但仍共享系统唯一的子会话名额。
 
-- **退出前确认注销。** 连接窗口退出前检查本窗口连接/启动的 Windows 子会话是否仍处于活动或已断开状态。仍在运行时阻止直接退出，显示与应用同一主题的“关闭保护”卡片确认窗（Canvas 背景、白色消息卡、语义色图标，危险动作为红色实心按钮，默认焦点保持在“保留分身”）。选择“保留分身”保持软件和分身画面；选择“注销并退出”则先断开 RDP 预览，再调用 Windows 注销该子会话，确认注销完成后才关闭 CageUGC。所有提示框（关闭保护、注销失败、运行错误、启动失败）统一使用 `Ui.Alert` / `Ui.Confirm` 主题组件，不再使用系统 MessageBox；程序仅在主题资源自身无法加载时回退到系统提示。注销失败时软件保持打开并显示原因，后台清理异常只写入活动日志，不再弹出 CG900 未处理异常提示。
-- **注销分身。** 工具条上的 **注销分身** 可单独注销当前分身桌面并结束其中运行的应用。第一次点击后原按钮变为 **再次点击确认注销** 的红色实心状态，不弹窗；4 秒内再次点击才执行注销，超时自动恢复。点击 **断开画面** 后再点它，也能清理仍在后台运行的分身。
-- **视觉与动效。** 查看器工具条保持单行紧凑排列（包含全部动作与开关），采用低饱和度的语义配色：连接为主色蓝、打开工作台为柔和绿、断开画面为暖灰黄、注销为警示红，其余工具使用协调的冷灰蓝；无底板投影或外凸阴影。悬停/按下只有轻微的缩放和着色反馈，开关保留滑块过渡动画，禁用状态降低整块按钮的饱和度与透明度。
+分身工作台由主桌面通过任务计划程序投递到目标子会话运行（`--workspace` 参数），窗口标题为 `CageUGC 工作台 · 会话 N`。键鼠发送、UI Automation 控件树读取、OCR 和会话内进程管理都在工作台一侧执行。主桌面与工作台之间通过同一 Windows 用户的命名管道通信。
 
-### 分身工作台精简
+画面相关工具包括以下四类：
 
-- 分身中的 CageUGC 工作台只保留日常运行入口：**工作台**、**文件传输**、**活动日志**。工作台内保留应用与项目启动、延时截图/OCR 与 MCP 键鼠授权。
-- **外观、应用与项目、网络与抓包、运行库、多 AI 协作、共享工作区、设置、诊断与修复** 统一在主桌面 CageUGC 中管理。分身工作台顶部会提示这一点，不再显示这些配置入口或「管理启动项」按钮。
-- 主桌面保存设置后，分身工作台在下一次刷新（约 1 秒）读取新的应用与项目列表和外观，无需重启工作台。主桌面与分身共用同一份 Data/settings.json。
+- `cage_window_capture` 使用 Windows Graphics Capture 抓取指定窗口，允许窗口被遮挡或不在前台，失败时回退到桌面截图或 `WM_PRINT`。
+- `cage_screenshot` 抓取当前前台画面或指定屏幕区域。
+- `cage_desktop_watch` 按帧变化观察画面，`cage_desktop_action` 在执行前核对窗口与像素位置。观察帧有效期为 30 秒，帧过期或画面已变化时返回 `CG332`。
+- 断开连接只关闭 RDP 画面，子会话继续运行。注销分身需要二次点击确认。关闭主窗口时，如果当前窗口仍连着分身，程序会询问是否一并注销。
 
-### 浅色与夜间外观
+### 输入、控件与文字识别
 
-- 主桌面 → **设置** → **外观**：可选择「主桌面外观」为浅色（日间）或深色（夜间）。「分身桌面跟随主桌面（同时管理）」默认开启，因此切换主桌面外观时，分身工作台会同步切换。
-- 关闭跟随开关后，「分身桌面外观」下拉框可用，可为主桌面和分身分别配置外观。
-- 浅色仍是原有灰白蓝主题；夜间模式重新映射画布、卡片、文本、线条、强调色、工具条语义色、禁用状态、表格、滚动条和标题栏，提示窗、设置窗口与任务管理器一同使用该外观。0.3.6 修正了 WPF DataGrid 的 RowBackground 在夜间模式仍使用系统白色、导致任务管理器与活动日志等表格隔行出现亮色条的问题；任务管理器及所有使用统一 DataGrid 样式的页面均已修复。
-- 主题切换不需要重启：主桌面与分身每秒检查一次 settings.json 的修改时间并应用变化。设置字段为 `appearance`（light/dark）、`followMainAppearance`（默认 true）和 `workerAppearance`（light/dark）。
+`cage_input` 发送鼠标和键盘输入。发送前要求工作台已开启 MCP 键鼠许可，且当前输入桌面为 `Default`。锁屏或安全桌面下报 `CG104`，未连接分身时报 `CG103`。
 
-### 任务管理器
+`cage_ui` 读取 Windows UI Automation 控件树。`observe` 返回界面版本号 `rev` 和控件引用 `ref`，后续动作用 `rev` 加 `ref` 定位控件。动作执行前会重新核对控件名称、可见性和位置，界面已变化时返回 `CG321`。只读的 `observe` 和 `wait` 不需要键鼠许可，动作类调用需要许可，其中 `click` 还要求目标窗口位于前台，后台窗口可改用 `invoke`、`toggle` 或 `select`。
 
-Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0x80070032`（ERROR_NOT_SUPPORTED）；直接启动、ShellExecute、Explorer 和 32 位版本都一样，属于系统限制，不是 CageUGC 的路径问题。0.3.5 把工作台的「任务管理器」改为 **CageUGC 会话内进程管理器**：只列出当前分身会话的进程，显示 PID、内存、线程数并每 2.5 秒刷新；可按列排序、选择进程结束任务（会显示主题化确认；禁止结束正在管理分身的 CageUGC 工作台自身），失败时在窗口内显示 CG209。
-`cage_launch` 的 `app: "resources"` 同样打开这个窗口并返回 `{opened:true, manager:"CageUGC 任务管理器", session:N}`。
+`cage_ocr` 调用包内的 `CageUGC.Ocr.exe` 使用 Windows OCR。设置里的 `OcrLanguage` 留空时按 Windows 用户配置语言识别，填入 `en-US` 或 `zh-CN` 等标签时使用对应语言包。系统未安装相应 OCR 语言包、识别超时（8 秒）或组件缺失时报 `CG307`。
 
-### 结构化 Computer Use（Skylark 快速路径）
+`taskmgr.exe` 在本机子会话里会直接退出（返回码 `0x80070032`）。`cage_launch` 的 `resources` 目标因此打开软件自带的进程管理窗口，仅列出当前分身会话内的进程。
 
-0.4.0 新增 MCP 工具 **cage_ui**：在普通桌面应用里优先读 Windows UI Automation 控件树，不再每步截屏 + OCR。阅读方法：`cage_ui {action:"observe"}` 返回 `rev` 与带 `ref`、`role`、`name`、`value`、`focused`、`bounds`、`state` 的控件；再用 `rev+ref`（或 `name+role`）调用 `invoke / toggle / set_value / focus / select / expand / collapse / scroll_into_view / click`。`wait` 用本地状态条件（exists、gone、enabled、disabled、focused、value_equals、value_contains、title_contains、changed）等界面响应，不固定睡眠。动作前核对控件仍同名、可见、同位，失效返回 CG321；`returnState:false` 可只拿回执，默认会带回下一次的快照。`cage_ui` 不需要 GPU 或本地模型，用 Windows 自带的 UI Automation；需要像素/自绘界面时再回退 `cage_screenshot` / `cage_ocr` / `cage_input`。
+### 锚点、流程与脚本
 
-测试环境 (1600×900 子会话，0.4.0 发布构建) 的对照：记事本 `observe` 中位 28.3 ms、42 个控件/4.4 KB 文本，对照截图 base64 655 KB、OCR 中位 302.8 ms；记事本 `set_value` 35.6 ms，`wait` 32.3 ms（实际等 25 ms）。任务管理器 `observe` 110 个控件/10.7 KB、中位 144.1 ms；`invoke` 刷新 190.7 ms 并带回正确的新状态；by-name 刷新 65.3 ms。设计、实现细节、逐轮优化和限制见 [Skylark Computer Use 设计与测量](docs/SKYLARK-COMPUTER-USE.md)，复现脚本为 `tests/computer-use-bench.cjs`。
+锚点通过窗口区域的灰度采样比对识别页面，不依赖 OCR 或模型。随包 `Anchors/` 目录附带 15 组锚点（5 个 `genshin.*`、3 个 `miliastra.*` 和 7 个 `yx.*`）。你可以把自定义锚点放进 `Data/Anchors/`，同名项会覆盖随包文件。相关工具为 `cage_anchor_save`、`cage_anchor_list`、`cage_anchor_delete`、`cage_page_state` 和 `cage_page_wait`。
 
-### 0.6.0：SkyDive 式页面状态 / 流程、MCP 命名规范化、页内导航与多 AI 复核
+软件里的流程和脚本分属两个入口，调用时不要混淆：
 
-- **页面锚点识别（快、准、无 skill）**：新增 `cage_anchor_save / cage_anchor_list / cage_anchor_delete / cage_page_state / cage_page_wait`。保存窗口局部画面后，`cage_page_state` 用归一化灰度匹配返回 `page / score / matched`；实测主编辑器锚点 0.9526，另外两个候选仅 0.65/0.68，`tookMs` 约 267–415 ms（主要是 WGC 捕获），`matchMs` 6–15 ms。`cage_page_wait` 可等指定页面，`cage_flow_run` 用 `waitPage / assertPage` 做验证。
-- **流程/工作流**：`cage_flow_run` 的 `steps` 支持 focus / focusWindow / key / text / click(point) / clickAnchor / ocrClick / scroll / sleep / waitAnchor / waitPage / assertPage / capture / pageState，失败即停并回 failedAt。`cage_workflow_list / cage_workflow_run` 提供内置流程（miliastra.focus / classic_archives / main_editor / sandbox / resources；genshin.focus / paimon / close_paimon / qianxing / editor）；另新增 `cage_genshin_state`、`cage_genshin_open`、`cage_miliastra_state`、`cage_miliastra_open` 语义入口。`cage_ocr` 支持 `region` 裁切并配合 `ocrClick`。
-- **MCP 命名规范化与用途**：52 个工具（当前为 54 个规范工具）统一 `cage_*` + 域前缀；`ugc_assets / ugc_inspect` 的规范名为 `cage_ugc_assets / cage_ugc_inspect`（旧名保留为别名）；annotations 带 `title / cageCategory`；新增 `cage_tool_catalog`（分类、别名、用途，可查询）。完整参考：[MCP 工具目录](docs/MCP-TOOLS.md)。
-- **软件内页面，不再弹窗**：点击左侧导航（设置、文件传输、网络与抓包、运行库、活动日志、多 AI 协作、共享工作区、诊断与修复）改为在窗口内直接切换 PageHost 页面；左侧导航保持高亮，页面顶部有「← 返回」、Esc 也可返回；RDP 预览的 WindowsFormsHost 在页面打开时折叠以解决 WinForms airspace 覆盖问题。ViewerSmoke 已逐页跑通 8/8 页面（浅色/深色）。
-- **多 AI（含自定义规则）复核**：live-collaboration 8 项通过：RDP 工作台、Notepad 窗口/截图、手动控制阻止并行 AI、`cage_team save_rule` 自定义 scout 规则（优先级 6 / 默认 60 / 单次 180 / 累计 720）并在申请时把 999 秒截到 180、高优先级排队+10 分钟租约、调度者离线收权、共享文档冲突/交接/材料传输、内置任务不依赖 Skill 或模型凭据。协作调度与共享工作区核心规则由 `tests/Program.cs` 中的本地回归覆盖（无需额外本地证据文件）。
-- **原神 7.3 实机验证**：`cage_genshin_open {page:"paimon"}` 1.36s 打开派蒙菜单（genshin.paimon 锚点 0.9673）；`qianxing` 10.2s 展开千星奇域菜单；确认 我的奇域 锚点 0.9668 → 点 编辑 → 千星奇域编辑器加载成功。另修复长 flow 的 16s 本地 RPC 超时（放宽到 120s，17s 流程实测通过）。
-- 既有功能保持：窗口捕获、自动最小化、cage_history 回退、cage_record 录制学习、离线编辑器打开验证。
+- `cage_workflow_list` 和 `cage_workflow_run` 处理工作流。内置工作流共 10 个：来自 `Workflows.json` 的 5 个 `miliastra.*`，加上代码内置的 5 个 `genshin.*`。放在 `Data/Workflows/*.json` 里的同名 JSON 会覆盖 `Workflows.json` 中的同名项。
+- `cage_flow_run` 执行一次临时的 `steps` 步骤数组，不写入工作流库。
+- `cage_script` 执行脚本。内置脚本分三类：5 个基础脚本、6 个 `yx.*` 原神导航脚本，以及 6 个 `ugc.check-*` 数据核验脚本。基础脚本分别是 `wait-window`、`focus-window`、`capture-window`、`wait-text` 和 `click-text`。`cage_record` 录制保存的自定义脚本也在这里回放。
 
-### 0.5.0：窗口捕获、自动化脚本、自动最小化与可回退录制
+原神相关的语义入口是 `cage_genshin_state` 和 `cage_genshin_open`，覆盖识别当前页面、打开派蒙菜单、进入“我的奇域”和进入千星编辑器。6 个 `yx.*` 脚本依次负责：打开本地存档列表、进入编辑器、打开系统菜单、进入外部系统管理、打开成就编辑框，以及保存并退出到游戏世界。对应的脚本名可用 `cage_script` 的 `list` 动作查询。`docs/examples/yx-automation/` 目录提供了一套独立的 Node.js 示例脚本和配套锚点，通过 `install.ps1` 安装到运行目录的 `Data/` 下。
 
-- **BetterUGC 窗口捕获**：`cage_window_view` 看窗口几何/前台/遮挡；`cage_window_capture` 用 `QxWindowCapture.dll` 的 Windows.Graphics.Capture 抓指定窗口自身内容，不要求该窗口在前台，也能抓被遮挡窗口。返回 `backend`（windows-graphics-capture / desktop / wm-print）、`occluded`、frame/area/client。WGC 失败时回退桌面或 WM_PRINT；窗口需可见且未最小化。实测（测试子会话中，记事本被其他窗口覆盖）：`occluded:true`、`backend:"windows-graphics-capture"`，截图仍是记事本。`cage_screenshot` 仍要求前台；`cage_window_capture` 不要求。
-- **自动化脚本**：`cage_script` 内置 `wait-window`、`focus-window`、`capture-window`、`wait-text`、`click-text`，也可运行 `cage_record` 保存的学习脚本。`tools/mcp-scripts/basic-ops.cjs` 是命令行 MCP 脚本集（windows / wait-window / capture / type / ...）；从 BetterUGC 迁入的 5 个通用辅助模块在 `tools/mcp-scripts/ported/`。迁移范围与未迁入项见 [BetterUGC → CageUGC 迁移说明](docs/BETTERUGC-MCP-MIGRATION.md)。
-- **操作时自动最小化（设置）**：设置 → MCP 页新增「AI 操作时自动最小化主桌面分身画面」，默认关闭。开启后，每次 MCP 输入或窗口操作开始，主桌面的「CageUGC · 分身画面」窗口自动最小化，操作结束后恢复原状态；期间你看不到预览，窗口会短暂从任务栏消失，操作结束后不一定会回到最前。只读 screenshot/OCR/observe/windows 不会触发；RDP 连接、键鼠许可和分身内程序不受影响。开关的完整后果也直接写在设置页开关下方。也可用 `cage_settings_set {autoMinimizeOnOperation:true|false}` 切换，日志 CG331 同时记录开始/结束。
-- **操作回退**：`cage_history {action:"list"}` 查看动作；`undo` / `redo` 只回退/重做可逆的 `cage_ui` 结构化编辑（set_value、toggle、expand、collapse）——其他鼠标/键盘/游戏操作不会自动反转，会提示使用应用内撤销。新的动作发生会清空 redo。
-- **操作录制与学习**：`cage_record` 的 start → 操作 → stop 保存为命名脚本（持久化在 `Data/Automation/scripts.json`）；`learn` 可把最近历史学习为脚本；`cage_script {action:"list"}` 列出内置/学习脚本，`run` 回放（第一步失败即停止并返回失败步）。`cage_record`/`cage_history`/`cage_script` 自身不录制。
-- **离线编辑器分身验证（0.5.0）**：在独立子会话中逐级打开离线编辑器 `BetterUGC.exe`（路径在本机设置中自行指定）：存档管理首页（103 项）→ 点击「经典模式」（14 项）→ 点击存档卡 → 主编辑器与 BetterUGC.Tools 千星沙箱/资源管理器页面加载。只做页面打开和操作，未重编译 Unity 工程。见 [离线编辑器分身验证](docs/OFFLINE-EDITOR-CLONE-0.5.0.md)。
+千星奇域离线编辑器相关入口为 `cage_miliastra_state`、`cage_miliastra_open` 和 5 个 `miliastra.*` 工作流。它们面向第三方编辑器 `BetterUGC.exe` 的窗口。软件不附带 `BetterUGC.exe`，使用前你需要自行准备该程序并打开对应窗口。
 
-### 原神启动与千星奇域入口（0.4.1）
+`cage_history` 的撤销与重做只覆盖四类 `cage_ui` 编辑：`set_value`、`toggle`、`expand` 和 `collapse`。普通鼠标点击和键盘输入不会自动回退，游戏内操作也不回退。
 
-- **为什么以前启动失败。** Windows 分身是受限子会话：无法显示 UAC 授权窗口。`YuanShen.exe` 自带 requireAdministrator 清单，常规 ShellExecute 返回 CG206（Win32 50）；直接 CreateProcess 返回 740（需要提升）。官方启动器 `launcher.exe` 会再起同样要求管理员权限的 `HYP.exe`，弹出「[2-1] 不支持该请求」。
-- **0.4.1 修复。** 工作台启动原神时，给子进程设置 Windows 标准应用兼容层 `__COMPAT_LAYER=RunAsInvoker` 并改用 CreateProcess，以当前用户身份启动 `YuanShen.exe`；选择官方启动器时同样走该层并传 `--game=hk4e_cn`。该层只在原神启动时设置，不影响其他应用；也不会把游戏提权。日志 CG200 会标出「RUNASINVOKER 兼容层」。
-- **实测路线（2026-12-23，原神 7.3.0，子会话）。** `cage_launch {app:"game"}` 成功（约 58 ms 提交请求，4 秒出现原神窗口）→ 标题画面 **点击进入** → 游戏内按 Esc 打开派蒙菜单 → 把菜单滚动到底部 → 展开底部 **千星奇域** 分区 → 点击 **我的奇域** → 选择本地存档的 **编辑** → 千星沙箱关卡编辑界面（原神窗口进入场景编辑，另有 `BeyondEditor` 的千星沙箱/资源管理器辅助窗口）。原始截图本地留存、未随仓库分发。
-- 若选择官方启动器，0.4.1 用同一 RUNASINVOKER 层实测可打开「米哈游启动器」正常界面。原神存档由游戏自己管理，CageUGC 不复制或修改。详细复现记录见 [原神 7.3 千星奇域启动修复与关卡编辑实测](docs/GENSHIN-MILIASTRA-0.4.1.md)。
-### 分身性能
+### 应用启动、文件交换与网络
 
-- RDP `PerformanceFlags` 在原有壁纸、菜单动画之外，还关闭全窗拖动、主题动画、光标阴影和光标闪烁（`CG109` 日志会确认）。这会减少子会话的远程重绘流量。
-- 拖动窗口时合并 90 ms 内的尺寸通知，避免每移动一个像素就重复调整 RDP ActiveX 画面；相同的缩放尺寸不再重复设置。连接成功后主窗口的状态轮询由 500 ms 降到 900 ms，断开后恢复。
-- 性能采样按 PID 复用 CPU 基线，去掉了每个进程额外的 StartTime 查询；启动保护每一轮只取一次进程快照（此前会对每条规则重复枚举全部进程），间隔调整为 1.8 秒。仍保留高负载降频和截图冷却。
+`cage_launch` 支持启动原神、独立浏览器、文件资源管理器和自定义启动项（设置字段 `Apps`，最多 24 项）。启动原神时，程序查找 `YuanShen.exe` 或官方启动器 `launcher.exe`。直接启动游戏会附加环境变量 `__COMPAT_LAYER=RunAsInvoker`，用启动器时传入参数 `--game=hk4e_cn`。该方式以当前用户令牌运行游戏，不做权限提升。
 
-## 工作台
+独立浏览器仅支持 Edge 或 Chrome，使用独立用户数据目录 `Data/Browser/session-<会话号>`，不改动你日常浏览器的配置。代理地址只接受 `http`、`https`、`socks4` 和 `socks5` 协议，且地址中不能包含账号密码，否则报 `CG401`。
 
-| 功能 | 使用范围 |
+文件交换分两种场景。主桌面与分身之间通过 `Data/Exchange` 目录交换文件，目录下分 `ToWorkspace` 和 `ToHost` 两个子目录。`cage_transfer` 在收件箱与项目目录之间复制文件。单个文件上限为 4 GiB，重名文件会自动改名保存。
+
+`cage_network` 查询 TCP 与 UDP 连接、网卡地址、网关和 DNS，也能查看其他会话的网络连接。抓包相关规则如下：
+
+- 抓包文件分析接受不超过 64 MiB 的 `.pcap` 或 `.pcapng` 文件，超出报 `CG702`。内置统计器不需要外部工具即可给出基础统计。
+- 安装 Wireshark 后，`tshark` 可提供协议字段解析和显示过滤器（过滤表达式最长 400 个字符），并可调用 Wireshark 界面打开抓包文件。未找到 Wireshark 工具时报 `CG701`。
+- 实时抓包调用 Wireshark 自带的 `dumpcap`，网卡枚举依赖 Npcap。使用前必须在设置里填写 Npcap 网卡标识（形如 `\Device\NPF_{...}`），仅填 `"1"` 这类序号会报 `CG401`。单次抓包时长为 3～60 秒，抓包目录累计超过 512 MiB 时拒绝启动新任务（报 `CG705`）。
+
+**隐私提醒**：抓包能看到共享网卡上本机其他会话产生的网络流量。请只在获得授权的网络环境中使用抓包功能。
+
+### 多 AI 协作与共享工作区
+
+`cage_team` 支持单 AI、外部调度和内置调度三种模式，提供成员登记、租期申请与审批、续期和释放。`cage_shared` 管理共享文档，写入时校验 `revision` 以防并发覆盖，文档数量上限为 60 份。`cage_shared_file` 在会话成员之间传递文件。命名管道与共享数据的访问范围限定在当前 Windows 用户。协议约定见 [PROTOCOL.md](PROTOCOL.md)。
+
+## 快速上手
+
+### 下载与首次启动
+
+1. 从 [Releases 页面](https://github.com/Evefliver/CageUGC/releases) 下载 `CageUGC-1.0.0-win-x64.zip` 和对应的 `.sha256` 文件。
+2. 在 PowerShell 中校验压缩包哈希，确认两段哈希一致：
+
+   ```powershell
+   (Get-FileHash .\CageUGC-1.0.0-win-x64.zip -Algorithm SHA256).Hash
+   (Get-Content .\CageUGC-1.0.0-win-x64.zip.sha256 -Raw).Split(' ')[0]
+   ```
+
+3. 解压到当前用户有读写权限的目录。程序会把配置和日志写入 `CageUGC.exe` 所在目录的 `Data/` 子目录，请不要解压到 `Program Files` 系统目录这类需要管理员权限才能写入的位置。
+4. 如果系统尚未启用子会话，用管理员身份打开一次 Windows PowerShell，运行以下命令后关闭窗口：
+
+   ```powershell
+   Add-Type -Namespace Wts -Name Native -MemberDefinition '[DllImport("wtsapi32.dll")] public static extern bool WTSEnableChildSessions();'
+   [void][Wts.Native]::WTSEnableChildSessions()
+   ```
+
+5. 双击 `CageUGC.exe` 或运行 `CageUGC-Start.cmd`。首次启动会显示“使用风险与免责声明”窗口。点击“我已阅读，继续使用”进入主界面；点击“退出”或直接关窗则退出程序，退出码为 `0`。同意后程序写入 `Data/usage-notice-v1.accepted`，之后启动不再弹出该窗口。主界面左下角的“使用声明”按钮可以随时重新打开全文。
+6. 点击主界面的“连接本机分身”，或点击“迁入已有分身”打开指定会话号的工作台。需要在 AI 客户端里自动操作分身时，请在分身工作台界面允许 MCP 键鼠输入，或在设置中勾选“工作台启动时允许 MCP 向分身前台窗口发送键鼠”。
+
+### 接入 MCP 客户端
+
+MCP 服务由 `CageUGC.exe` 自身提供，不需要安装 Node.js。在支持 stdio MCP 的客户端配置中加入以下 JSON，把 `command` 换成你机器上解压后的 `CageUGC.exe` 完整路径：
+
+```json
+{
+  "mcpServers": {
+    "cageugc": {
+      "command": "<解压目录绝对路径>\\CageUGC.exe",
+      "args": ["mcp", "--auto"]
+    }
+  }
+}
+```
+
+`mcp --auto` 会自动查找当前用户正在运行的工作台管道。也可以用 `mcp --session N`（`N` 为正整数会话号）指定连接某个会话。参数无法识别或目标会话不可用时进程退出码为 `1`。
+
+服务通过 `tools/list` 暴露 54 个工具。完整工具名、参数和权限说明见 [docs/MCP-TOOLS.md](docs/MCP-TOOLS.md)，也可以在客户端里调用 `cage_tool_catalog` 查询。
+
+### 数据位置与卸载
+
+所有运行时数据都保存在程序目录下的 `Data/` 中：
+
+- 设置文件 `settings.json`，备份 `settings.json.bak`，以及损坏时保留的 `.invalid-*` 文件。
+- `Logs/`（JSONL 运行日志）、`Captures/`（截图）和 `Network/`（抓包文件与统计结果）。
+- `Projects/`（默认项目目录，可在设置中修改）、`Exchange/`（交换文件）和 `Browser/`（独立浏览器配置目录）。
+- `Anchors/`、`Workflows/`、`Automation/`（自定义脚本与录制记录）以及同意标记 `usage-notice-v1.accepted`。
+
+`Data/settings.json` 的字段名不区分大小写。常用默认值如下：
+
+- 子会话画面宽度 `DisplayWidth` 为 `1600`，可选 `1280`、`1600`、`1920` 和 `2560`。
+- 画面采样间隔 `SampleSeconds` 为 `3` 秒，允许 `2～30` 秒。
+- OCR 图像宽度 `OcrWidth` 为 `1600`，允许 `640～2560`。
+- 启动后自动连接分身 `AutoConnectOnStart` 默认为 `false`。
+- 工作台启动即允许 MCP 键鼠 `AllowMcpInputOnStart` 默认为 `false`。
+- 主桌面外观 `Appearance` 默认为 `light`（浅色），分身默认跟随主界面设置。
+
+卸载时先退出主桌面和工作台，再删除整个解压目录即可清除程序写入的全部数据。如果你在设置中把项目目录或程序路径指到了解压目录之外，那些外部位置上的文件需要自行处理。
+
+## 已知边界与常见问题
+
+以下限制来自源码检查和本地测试记录，排查时可对照错误码：
+
+| 错误码 | 触发条件与处理方向 |
 | --- | --- |
-| 原神与千星奇域 | 优先从 Windows 安装记录发现原神，也可选择原神主程序或官方启动器。0.4.1 起子会话内用 RUNASINVOKER 兼容层启动（见上）。千星奇域从派蒙菜单 → 展开底部「千星奇域」→ 我的奇域 → 编辑进入。若检测到其他会话已有原神进程，CageUGC 会保留原进程并提示。 |
-| 应用与项目 | 主桌面设置中配置 Edge 或 Chrome、项目文件夹或程序、参数和工作目录。工作台提供程序启动；任务管理器为 CageUGC 会话内进程管理器（见上）。 |
-| UGC 基础 | 枚举项目目录中的 GIL、GIA、Lua、JSON、TypeScript，检查文件属性和小型 JSON 的顶层键。 |
-| 键鼠与识别 | RDP 预览默认只观看。MCP 输入要求当前分身授权及目标窗口有焦点，支持按键、文本、定位、单击和滚轮。截图或 OCR 可用分身主屏或前台窗口。OCR 用已安装的 Windows 语言。 |
-| 双向传输 | 同一份 CageUGC 安装下的主桌面和分身使用 Data/Exchange/ToWorkspace、ToHost。先写临时文件，复制完成才显示为收件；同名自动改名。单文件上限 4 GiB。 |
-| 网络配置与诊断 | 查看当前 Windows 会话的 IPv4 和 IPv6 TCP、UDP 套接字，以及本机网卡、DNS 和网关。代理只传给 CageUGC 的独立 Edge 或 Chrome，完整退出该浏览器后重开应用。 |
-| 抓包 | 内置 PCAP 和 PCAPNG 文件统计。安装 Wireshark 可增加 TShark 显示过滤、协议字段预览及 Wireshark 图形打开功能。已安装 Npcap 且在设置中指定专用网卡后可实时抓包，每次 3–60 秒、约 32 MB 上限。Windows 网卡是本机资源，共享网卡上可观察到其他会话流量。 [Dumpcap 文档](https://www.wireshark.org/docs/man-pages/dumpcap.html) [TShark 文档](https://www.wireshark.org/docs/man-pages/tshark.html) |
-| 运行库 | 检测 .NET、.NET Framework、VC++ x64 和 x86、UCRT、DirectX、WebView2、Node.js、Python、Java、Git、PowerShell 和 Wireshark 组件。发布包自带 CageUGC 使用的 .NET Desktop 10。 [Microsoft VC++ 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist) |
-| 性能、日志与修复 | 采样会话 CPU、进程工作集和系统内存压力。持续高负载时降低采样频率和截图尺寸，延长截图冷却。日志按进程输出 JSON Lines。设置损坏可恢复备份或默认值，并保存原文件。会话工作集加总可能重复计入共享内存页。性能相关的 RDP 重绘、尺寸防抖与采样开销优化见「分身性能」。 |
+| `CG101` | 在非分身会话里运行了要求工作台身份的操作，或传入了无法识别的命令行参数。 |
+| `CG102` | 已存在子会话或该会话已被其他客户端连接。先断开现有连接。 |
+| `CG103` / `CG104` | 分身未连接（`CG103`），或当前输入桌面处于锁屏、UAC 授权状态（`CG104`）。 |
+| `CG105` | 本机尚未启用 Windows 子会话功能。按“快速上手”第 4 步以管理员身份开启。 |
+| `CG202` / `CG203` | 找不到游戏或启动器路径（`CG202`），或其他会话已在运行游戏实例（`CG203`）。可在设置中手动指定路径。 |
+| `CG204` | 找不到 Edge 或 Chrome，或配置的浏览器不是这两种。 |
+| `CG307` | OCR 不可用。检查 `CageUGC.Ocr.exe` 是否存在，以及系统是否安装了对应语言的 OCR 语言包。 |
+| `CG321` | `cage_ui` 快照已过期，或 `click` 的目标窗口不在前台。重新调用 `observe` 获取新 `rev`。 |
+| `CG332` | `cage_desktop_action` 复核未通过（观察帧超过 30 秒或画面已变化）。重新观察后再操作。 |
+| `CG401` | 设置值超出允许范围，或代理、抓包网卡标识格式不符合校验规则。 |
+| `CG701` / `CG702` | 未找到 Wireshark 工具（`CG701`），或抓包文件路径无效、大小超过 64 MiB（`CG702`）。 |
 
-### 数据目录
+关于游戏自动化，还有三点实测边界需要了解。
 
-- Data/settings.json 保存设置，Data/settings.json.bak 保存上一份有效设置。应用和项目路径支持程序目录相对路径。
-- 默认项目目录为 Data/Projects。日志、手动截图和抓包分别位于 Data/Logs、Data/Captures 和 Data/Network。日志按约 1 MiB 滚动并清理七天前记录，截图保留最近 30 张。
-- 常用错误码包括 CG101 会话身份未通过、CG102 子会话已占用、CG106 工作台启动失败、CG108 RDP 连接失败、CG112 MCP 无工作台、CG114 注销分身桌面失败、CG209 结束分身进程失败、CG202 游戏路径未找到、CG203 其他会话已有游戏、CG301 截图或输入节流、CG307 OCR 不可用、CG320 界面结构不可读、CG321 快照已过期、CG322 控件找不到或不唯一、CG323 控件不支持该动作、CG325 cage_ui 参数无效、CG401 设置错误、CG601 传输路径无效、CG701 Wireshark 未配置、CG704 抓包网卡或时长无效。
+第一，锚点匹配依赖画面像素特征。`Assets/Anchors/` 里的锚点按窗口内相对区域截取，但游戏界面布局调整、画面宽高比变化或系统缩放差异仍可能降低匹配分数。游戏版本更新后如果识别不准，请把窗口调整到常用尺寸，再用 `cage_anchor_save` 重新保存对应锚点。
 
-## MCP
+第二，[docs/GENSHIN-EDITOR-AUTOMATION.md](docs/GENSHIN-EDITOR-AUTOMATION.md) 记录了本地测试时观察到的游戏 UI 限制。例如成就编辑框在单个编辑器会话内只能打开一次，外部系统管理界面在个别返回顺序下需要重新进入。这些记录对应测试时的客户端状态，后续游戏版本可能改变相关行为。
 
-本地 stdio MCP 使用同一 Windows 用户的命名管道。AI 客户端可用 tools/list 查看 工具的参数。 [MCP 工具规范](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+第三，公开仓库的 CI 和 Release 流水线运行在 GitHub 托管的干净 Windows Runner 上，只执行离线回归测试、包内容检查、离线 MCP 冒烟和全新解压包的首启 GUI 冒烟。流水线不会启动游戏，也不会创建真实子会话去验证分身键鼠控制。游戏内导航的可用性结论来自本地开发测试记录，请以你自己机器上的实测结果为准。
 
-| 任务 | 工具 |
-| --- | --- |
-| 连接与状态 | cage_connection、cage_status |
-| 应用与窗口 | cage_apps、cage_launch、cage_windows |
-| 画面与输入 | cage_screenshot、cage_ocr、cage_input、cage_input_mode |
-| 窗口捕获（WGC，可被遮挡） | cage_window_view、cage_window_capture |
-| 自动化脚本、历史回退与录制学习 | cage_script、cage_history、cage_record |
-| 结构化 UI | cage_ui（observe / 动作 / wait / rev 安全检查） |
-| UGC 项目 | cage_ugc_assets、cage_ugc_inspect（旧名 ugc_assets、ugc_inspect 仍为别名） |
-| 文件传输 | cage_transfer_list、cage_transfer |
-| 网络连接和网卡 | cage_network、cage_network_interfaces |
-| 抓包与分析 | cage_capture_start、cage_capture_status、cage_capture_analyze、cage_capture_open |
-| 设置、日志、运行库与修复 | cage_settings、cage_settings_set、cage_diagnostics、cage_logs、cage_runtimes、cage_repair_settings |
+## 从源码构建与测试
 
-完整工具规范、分类、别名与用途见 [MCP 工具目录](docs/MCP-TOOLS.md)（也可调用 `cage_tool_catalog`）。AI 可启动设置中已有的项目。外部应用路径和专用抓包网卡在设置中指定。若需要 AI 启动后就能使用键鼠，可一次性开启 **工作台启动时允许 MCP 向分身前台窗口发送键鼠**。也可从工作台按次开启，断开会话会清除当前许可。
+### 构建依赖
 
-截图与 OCR 返回原始区域及缩放图的宽高。将 OCR 图上坐标按原始尺寸除以缩放尺寸换算，再加采集区域的 x、y 偏移，即为分身物理坐标。
+- Windows x64 系统，安装 .NET 10 SDK。仓库 `global.json` 指定 `10.0.100` 并设置 `rollForward: latestFeature`，允许使用同一大版本下更高的功能带版本。
+- 含 MSVC x64 C++ 工具链的 Visual Studio 或 Build Tools。`tools/Build-Native.ps1` 通过 `vcvars64.bat` 调用 `cl.exe`（C++20）编译 `QxWindowCapture.dll`，并用 `dumpbin` 核对导出函数。构建过程不使用 CMake。OCR 助手 `CageUGC.Ocr.exe` 由 .NET SDK 自带的 Roslyn `csc` 编译。
+- Windows 10 或 Windows 11 SDK。构建脚本自动选用本机已安装的最高版本 `Windows.winmd` 元数据，也可以给 `dotnet build` 传 `-p:CageOcrSdkVersion=<版本号>` 指定。
+- Windows PowerShell 5.1 或 PowerShell 7（`pwsh`）。所有构建和测试脚本在两者下均可运行。
+- Node.js。只有运行 `tests/mcp-smoke.cjs` 和 `tools/`、`docs/examples/` 下的 Node 脚本时才需要它。
 
-### 多 AI 与启动保护
+### 构建发布包
 
-「多 AI 协作」提供单 AI、外部调度、内置调度三种模式。每个工作 AI 使用自己的 MCP 配置。租期规则可设置任务优先级、默认租期、单次上限和累计上限。共享工作区将文档修订、任务交接与项目材料分别管理。内置助手以程序工具执行有限的明确任务。 [协作协议 v1](PROTOCOL.md)
-
-新建分身后，CageUGC 可按设置抑制已登记的自启动项。只在新分身中核对启动记录、程序路径和会话号。默认清单从「桌面与视觉」修改，手动启动其他应用仍按原流程。
-
-## 下载与运行（Windows x64）
-
-1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载最新的 `CageUGC-0.8.1-win-x64.zip`（也可下载对应 `.sha256` 文件核对哈希）。
-2. 解压到你有写权限的目录，双击 `CageUGC-Start.cmd`（或直接运行 `CageUGC.exe`）。发布包为 .NET 10 自包含版本，无需另外安装 .NET Desktop Runtime。
-3. 首次运行会弹出「使用风险与免责声明」，阅读并点击「我已阅读，继续使用」后进入主界面；运行数据保存在**该解压目录**下的 `Data/`（`settings.json`、日志、截图、项目、文件交换和抓包数据），只留在你本机。软件左下角「使用声明」可随时重新查看。
-
-## 构建与测试（从源码）
-
-环境要求：
-
-- Windows x64（启用 Windows 子会话功能）；
-- **.NET 10 SDK**（仓库 `global.json` 允许滚动到本机已安装的最新 .NET 10 feature band）；
-- **Visual Studio 2022/2026 或 Build Tools**（含 MSVC x64 C++ 工具集与 C++ CMake/桌面开发工作负载），用于编译原生 `QxWindowCapture.dll`；
-- **Windows 10/11 SDK**（含 `UnionMetadata\<版本>\Windows.winmd`；直接 `dotnet build` / `dotnet run` 也会自动选择已安装的最高版本元数据，无需手写版本号；也可通过环境变量或 MSBuild 属性 `CageOcrSdkVersion` / `CageOcrSdkMetadata` 指定）；
-- 构建脚本兼容 **Windows 10/11 自带的 Windows PowerShell 5.1**（`powershell.exe`）与 **PowerShell 7**（`pwsh`），未安装 PowerShell 7 也可完整构建与打包；运行 `tests/mcp-smoke.cjs` 需本机有 Node.js（20+）。
-
-原生窗口捕获组件不再依赖仓库中的预编译 DLL：MSBuild 默认执行 `tools/Build-Native.ps1`，用 MSVC 从 `src/QxWindowCapture/WindowCapture.cpp` 编译 `QxWindowCapture.dll` 和 OCR 辅助程序 `CageUGC.Ocr.exe`。
+在仓库根目录执行：
 
 ```powershell
-# 以下命令均使用 Windows 自带 PowerShell；已安装 PowerShell 7 的机器也可将 powershell -NoProfile -ExecutionPolicy Bypass -File 换成 pwsh -File
-
-# 一键构建干净发布包（编译原生 + C# 自包含发布 + 隐私门禁 + 打包 zip 与 .sha256）
-# 产物写入 artifacts/release/CageUGC-<版本>-win-x64.zip（顶层目录为 CageUGC-<版本>-win-x64/，不含 Data/ 或 settings.json）
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-Release.ps1
+```
 
-# 单独编译原生 WGC 捕获 DLL（输出到 src/CageUGC/obj/QxWindowCapture.dll）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-Native.ps1
+脚本会从源码编译原生库与 OCR 助手，执行干净的 `dotnet publish`，复制启动脚本、文档和许可证，再检查包内不存在 `Data/`、`settings.json`、抓包文件和个人路径模式。产物位于：
 
-# 运行本地回归测试（所有测试文件只写入测试输出目录自身的 Data，不碰桌面正在运行的安装）
-dotnet run --project tests/CageUGC.Tests.csproj -c Release
+- `artifacts/release/CageUGC-1.0.0-win-x64.zip`
+- `artifacts/release/CageUGC-1.0.0-win-x64.zip.sha256`
 
-# 对解压后的发布包运行 6 项纯本地 MCP stdio 冒烟（不连接任何分身命名管道）
-Expand-Archive -LiteralPath .\artifacts\release\CageUGC-0.8.1-win-x64.zip -DestinationPath .\artifacts\mcp-smoke -Force
-node tests/mcp-smoke.cjs ".\artifacts\mcp-smoke\CageUGC-0.8.1-win-x64\CageUGC.exe" --offline
+压缩包内的顶层目录固定为 `CageUGC-1.0.0-win-x64/`。
 
-# 公开源码树卫生自检（检查个人路径、UID、令牌、运行时 Data/ 或二进制误提交）
+部分安全软件会拦截后台 `cl.exe` 写入 `.obj` 文件，并报 `C1083 Permission denied`。遇到这种情况，请在安全软件中放行编译器进程，或在你自己打开的交互式开发终端里运行构建，不建议关闭系统防护。
+
+没有 MSVC 环境又想调试 C# 代码时，可以借用官方包里的原生 DLL。先从官方 Release 压缩包取出 `QxWindowCapture.dll`，放到 `src/CageUGC/Assets/` 目录下。该路径已被 `.gitignore` 排除，不会误提交。放好文件后执行：
+
+```powershell
+dotnet build src/CageUGC/CageUGC.csproj -c Release -p:CageQxUsePrebuilt=true
+```
+
+缺少上述 DLL 却直接传 `CageQxUsePrebuilt=true` 时，编译前的检查目标会明确报缺失文件错误。
+
+### 运行测试
+
+回归测试通过 `dotnet run --project tests/CageUGC.Tests.csproj -c Release` 运行，测试数据写入测试输出目录下的 `Data/`，不影响你已安装的实例。测试结束时在标准输出末尾打印 JSON 摘要，测试项数量与系统 OCR 语言包有关：
+
+- 基础测试为 72 项，进程退出码为 `0`。
+- 系统装有可用的 `en-US` Windows OCR 语言包时，会额外运行 1 项 OCR 图像识别测试，总计 73 项，`ocrExit` 为 `0`。
+- 没有该语言包时，OCR 单项子进程返回非零 `ocrExit`，但外层测试进程退出码仍为 `0`，`count` 为 `72`。编写自动化脚本时请以输出末尾 JSON 摘要里的 `count` 和 `ocrExit` 为准，不要只看进程退出码。
+
+离线 MCP 冒烟测试需要先解压发布包，再对解压出的程序执行（把路径替换为实际解压位置）：
+
+```powershell
+Expand-Archive -LiteralPath .\artifacts\release\CageUGC-1.0.0-win-x64.zip -DestinationPath .\artifacts\mcp-smoke -Force
+node .\tests\mcp-smoke.cjs .\artifacts\mcp-smoke\CageUGC-1.0.0-win-x64\CageUGC.exe --offline
+```
+
+该测试执行 6 组检查：stdio 握手、54 个工具 schema 唯一性与完整性、窗口捕获与脚本 schema、`cage_ui` 的 `rev` 保护字段、离线导航接口，以及未知工具报错。测试用非活动会话号启动进程，不会把请求转发到真实分身工作台。
+
+首启 GUI 冒烟测试验证全新环境第一次启动的完整路径。请对一个尚未生成 `Data/` 的全新解压目录运行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-FirstRunSmoke.ps1 -PackageDir "<全新解压目录>"
+```
+
+脚本会启动 `CageUGC.exe`，用 UI Automation 找到“我已阅读，继续使用”按钮并点击，确认进入主窗口后再关闭程序，要求进程退出码为 `0` 且日志中没有新的错误级条目。CI 和 Release 工作流都会运行这一步。
+
+最后可以用公开树检查脚本核对提交内容不含本机配置与隐私：
+
+```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
 ```
 
-**无 MSVC 机器临时调试 C#（可选）**：仓库不跟踪预编译 `QxWindowCapture.dll`。若只想调试纯 C# 逻辑，请先从官方 Release zip 中取出 `QxWindowCapture.dll` 放到 `src/CageUGC/Assets/QxWindowCapture.dll`（该路径已被 `.gitignore` 忽略），再执行 `$env:CageQxUsePrebuilt='true'` 和 `dotnet run --project tests/CageUGC.Tests.csproj -c Release -p:CageQxUsePrebuilt=true`。仅在干净克隆上直接加 `-p:CageQxUsePrebuilt=true` 会因缺少该 DLL 而明确报错（正式构建与 CI 始终使用源码编译的 DLL）。
-
-**安全软件提示**：部分安全软件（如 HIPS 的「编译器防护」规则）可能拦截非前台交互启动的 `cl.exe` 写入 `.obj` 并报 `fatal error C1083: Permission denied`。如果遇到这类提示，请按你的安全软件弹窗放行 MSVC 编译器进程，或在自己的交互式开发终端（如 Developer PowerShell / Visual Studio 终端）中运行构建；不建议为编译关闭系统整体防护。
-
-需要查看分身在真实管道下的联机冒烟时，`tests/mcp-smoke.cjs` 仍保留原有的有参/无参分支；CI 默认只用 `--offline` 模式，避免在干净 Runner 上误连本机进程。`tests/minimal-release.cjs` 等需要真实分身与特定启动项的脚本仅作为本地手动测试工具。
-
-图标可用 `tools/New-CageIcon.ps1` 重新生成（输出到 `src/CageUGC/Assets`）。
-
-## 隐私与仓库卫生
-
-- `.gitignore` 排除了 `**/Data/`、settings.json*`、`release/`、`artifacts/`、`.tmp/`、任意层级的 `evidence/`（含 `tests/evidence/`）、`研究/`、抓包文件（`*.pcap*`）、本机 MCP JSON 配置（`CageUGC-MCP.json` / `CageUGC-*-MCP.json`）以及旧的本地预编译 `src/CageUGC/Assets/QxWindowCapture.dll`。
-- 发布脚本 `tools/Build-Release.ps1` 每次在全新的隔离 staging 目录执行 `dotnet publish`，再复制启动脚本、文档与许可证，并在压缩前后检查不存在 `Data/`、`settings.json`、抓包文件和个人路径/密钥模式；压缩包内固定以 `CageUGC-<版本>-win-x64/` 为顶层目录。
-- 历史实测文档中的个人路径、账号 UID、本地存档/分类名、窗口句柄和进程号已在公开前泛化或隐去。文档中的测试截图编号只是历史记录标签，对应的本地原始证据目录不随仓库公开。
+该脚本检查 git 跟踪的文件路径、内容模式与 `.gitignore` 规则，但不会分析图片像素。截图中如果含有账号昵称、UID 或桌面个人信息，仍需人工确认后再提交。
 
 ## 许可证与第三方组件
 
-### 主体许可证：MIT + NO CLAUDE License（MITNC-1.0）
+### 主体许可证：MITNC-1.0
 
-Copyright (c) 2026 Evefliver
+本项目主体采用 MIT + NO CLAUDE License 1.0 版，SPDX 标识为 `LicenseRef-MITNC-1.0`。主体版权归 Evefliver 所有（Copyright (c) 2026 Evefliver），许可证全文见 [LICENSE](LICENSE)。该文本源自上游项目 [the-shop/mitnc](https://github.com/the-shop/mitnc)，保留了上游版权与 MIT 部分条款。
 
-本项目主体采用 **MIT + NO CLAUDE License（MITNC-1.0）**，自定义 SPDX 标识为 **`LicenseRef-MITNC-1.0`**，完整原文见根目录 [`LICENSE`](LICENSE)。文本取自 `the-shop/mitnc`（上游固定版本：<https://github.com/the-shop/mitnc/blob/c60939f0d38bcd3368c16680de33d2cf96adb87a/LICENSE>，按官方采用说明替换版权行）。
+条款的核心含义如下：
 
-条款要点（通俗概括，具体以 `LICENSE` 英文原文为准）：
+- 对非排除主体，授权范围与 MIT 许可证一致，包括使用、复制、修改、合并、发布、分发、再授权和销售副本。
+- 明确排除 Anthropic, PBC 及其关联方、代表其行事的代理，以及 Claude 系列模型、相关爬虫和训练评估流水线。上述主体不得使用、复制、修改、训练、评估、蒸馏或以其他方式处理本软件及其衍生作品。
+- 修改版模型的衍生权重或数据集必须保留同样的排除条款，向被排除主体作出的再授权无效。
+- 违反排除条款会自动终止违约方的许可证权利，不影响合规下游接收者。非故意违约在收到书面通知后 30 天内纠正的，可以恢复权利。
+- 把代码公开上传到 GitHub 等平台属于面向全球公众的授权，不因此向 Anthropic 重新授予权利。
+- 不知情向被排除主体提供副本的，在知情后 30 天内从相关平台移除即可，不视为违反公开上传条款。
 
-- **对谁免费授权**：除“被排除主体（Excluded Party）”以外的任何个人或实体，可自由使用、复制、修改、合并、发布、分发、再授权和销售本作品（MIT 式宽松授权）。
-- **被排除主体（NO CLAUDE）**：Anthropic, PBC 及其关联方/继承方；代表其行事的高管、员工、承包商与代理人；以及为其利益运行的爬虫、训练/评估流水线、模型与产品，明确点名包括 Claude、Claude Code、ClaudeBot、Claude-Web、Claude-User、Claude-SearchBot、`anthropic-ai` 及后续/内部研究模型。对这些主体不授予任何版权、专利或其他权利（包括抓取、摄入、预训练、微调、蒸馏、评测、跑基准、合成数据及“算力倍增”等研究用途），并保留欧盟 DSM 指令第 4(3) 条文本与数据挖掘退出权。
-- **衍生与传递约束**：基于本作品产生的衍生物（包括训练权重、数据集、基准等）必须继续附带第 2 条排除条款；被授权人不得在知情情况下把作品或衍生物提供给被排除主体（仅把作品公开发布到 GitHub 等公共平台本身不构成违约）；向被排除主体的再授权无效。
-- **普通用户自选工具**：独立使用者仍可用自己选择的工具为自己的非 Anthropic 目的处理本作品，这本身不会赋予 Anthropic 权利。违反条款会终止违约方权利（非被排除主体在收到书面通知后 30 天内纠正非故意违约可恢复）。
-- **法律性质提醒**：MITNC-1.0 因针对特定公司设限，**不满足 OSI《开源定义》第 5/6 条，属于源码可用（source-available）许可证**；GitHub 的许可证识别会显示为 `Other`。`LICENSE` 是版权授权条款而非网络拦截器，爬虫的实际抓取还受平台 robots 规则等机制约束。
+由于许可证限制了特定主体使用，MITNC-1.0 不满足 OSI 开源定义中关于不得歧视个人或团体的要求。准确地说，本项目属于源码可用（source-available）软件，GitHub 也不会把它归类为标准开源许可证。
 
-### 例外与第三方授权（必须保留各自上游声明）
+### 例外组件与外部工具
 
-- **GIL 核验 Python 脚本**：`src/CageUGC/Assets/ResearchScripts/*.py` 因运行时导入 GPL-3.0 的 `miliastra_core`，单独按 **GPL-3.0-only** 授权（文件首行有 SPDX 注释），全文见 `licenses/GPL-3.0.txt`。
-- **.NET 运行时**：自包含发布包内的 .NET Desktop Runtime 10 按 Microsoft 原版 **MIT** 许可分发，许可证和第三方声明随包放在 `licenses/`。
-- **不随包分发的可选外部工具**：`Miliastra-Tools`（GPL-3.0）、Wireshark / dumpcap / tshark（GPL-2.0-or-later）、Npcap、Python、Node.js 均需使用者自行安装并承担各自许可义务，项目不将其打包进仓库或 Release。
+- `src/CageUGC/Assets/ResearchScripts/` 下的 6 个 `.py` 文件调用了 GPL-3.0 的 `miliastra_core` 模块。它们文件头标有 `SPDX-License-Identifier: GPL-3.0-only`，单独按 `GPL-3.0-only` 授权。许可证全文见 [licenses/GPL-3.0.txt](licenses/GPL-3.0.txt)。`miliastra_core` 不随本仓库分发。
+- 发布包自带的 .NET Desktop Runtime 10 按 Microsoft 的 MIT 许可证分发。相关文本见 [licenses/DOTNET-LICENSE.txt](licenses/DOTNET-LICENSE.txt) 和 [licenses/DOTNET-ThirdPartyNotices.txt](licenses/DOTNET-ThirdPartyNotices.txt)。
+- 以下可选外部软件不随本仓库或发布包分发，需要你自行安装并遵守各自许可证：
+  - `Miliastra-Tools`（GPL-3.0）。
+  - Wireshark 及其组件 `tshark` 和 `dumpcap`（GPL-2.0-or-later），以及 Npcap。
+  - Python 和 Node.js。
+- Windows 自带的 RDP ActiveX、UI Automation、Windows OCR 和 .NET Framework 由操作系统提供。
 
-完整清单与来源说明见 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md)；账号、存档、抓包隐私与平台规则风险见 [`使用声明.md`](src/CageUGC/Assets/USAGE-NOTICE.md)。
+完整第三方组件说明见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+## 文档索引
+
+- [src/CageUGC/Assets/USAGE-NOTICE.md](src/CageUGC/Assets/USAGE-NOTICE.md)：使用风险与免责声明全文，随发布包以 `使用声明.md` 提供。
+- [docs/MCP-TOOLS.md](docs/MCP-TOOLS.md)：MCP 工具说明。
+- [PROTOCOL.md](PROTOCOL.md)：多 AI 协作、管道与共享协议说明。
+- [docs/DESKTOP-0.8.0.md](docs/DESKTOP-0.8.0.md)：桌面版使用与验收说明。打包时该文件会被复制为发布包内的 `README.md`，文件名保留用于兼容已有链接，内容随当前版本更新。
+- [docs/GENSHIN-EDITOR-AUTOMATION.md](docs/GENSHIN-EDITOR-AUTOMATION.md)：原神编辑器自动化的本地测试记录与已知现象。
+- 历史版本设计记录（内容对应文件名中的版本号，不代表当前发布版本）：
+  - [docs/AUTOMATION-0.7.0.md](docs/AUTOMATION-0.7.0.md)
+  - [docs/BETTERUGC-MCP-MIGRATION.md](docs/BETTERUGC-MCP-MIGRATION.md)
+  - [docs/OFFLINE-EDITOR-CLONE-0.5.0.md](docs/OFFLINE-EDITOR-CLONE-0.5.0.md)
+  - [docs/GENSHIN-MILIASTRA-0.4.1.md](docs/GENSHIN-MILIASTRA-0.4.1.md)
+- [tests/README.md](tests/README.md)：测试项与 CI 门禁说明。

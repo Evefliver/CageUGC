@@ -1,4 +1,4 @@
-# Build a clean, self-contained CageUGC Windows x64 release archive.
+﻿# Build a clean, self-contained CageUGC Windows x64 release archive.
 # Compiles QxWindowCapture.dll from source by default; never packages an existing dirty Data directory.
 # ASCII-only script for compatibility with Windows PowerShell 5.1 and pwsh 7.
 [CmdletBinding()]

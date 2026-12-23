@@ -12,7 +12,7 @@ function defaultExe(){
       if(names.length) return join(releaseDir,names[0],'CageUGC.exe');
     }catch{ /* release folder not extracted yet */ }
   }
-  return join(repoRoot,'artifacts/release','CageUGC-0.8.1-win-x64','CageUGC.exe');
+  return join(repoRoot,'artifacts/release','CageUGC-1.0.0-win-x64','CageUGC.exe');
 }
 const EXE=process.env.CAGEUGC_EXE ?? defaultExe();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

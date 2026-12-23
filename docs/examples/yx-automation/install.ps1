@@ -1,6 +1,7 @@
-# 安装 yx-automation（原神编辑器锚点 + 工作流）到 CageUGC 运行目录。
-# 用法: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 [-Release <解压后的 CageUGC 发布目录>]
-# 不传 -Release 时，自动选择仓库 release/ 或 artifacts/ 下最新的已解压 CageUGC-*-win-x64 目录（Build-Release.ps1 产出 zip 需先解压）。
+# Install yx-automation anchors and workflows into a CageUGC runtime directory.
+# ASCII-only source so Windows PowerShell 5.1 parses it identically under any system code page.
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 [-Release <extracted CageUGC dir>]
+# When -Release is omitted, picks the highest-version unpacked CageUGC-*-win-x64 dir under release/ or artifacts/.
 param([string]$Release = '')
 $ErrorActionPreference = 'Stop'
 if (-not $Release) {
@@ -13,12 +14,12 @@ if (-not $Release) {
     Sort-Object { [version](($_.Name -replace '^CageUGC-','') -replace '-win-x64$','') } -Descending |
     Select-Object -First 1
   if ($null -eq $pkg) {
-    throw "未找到已解压的 CageUGC-*-win-x64 目录。请先用 Expand-Archive 解压 artifacts/release/CageUGC-*-win-x64.zip，再显式传入 -Release <解压目录>。"
+    throw "No unpacked CageUGC-*-win-x64 directory found. Extract artifacts/release/CageUGC-*-win-x64.zip first and pass -Release <dir>."
   }
   $Release = $pkg.FullName
 }
 if (-not (Test-Path (Join-Path $Release 'CageUGC.exe'))) {
-  throw "目标目录不像有效的 CageUGC 发布目录（未找到 CageUGC.exe）：$Release"
+  throw "Target directory does not contain CageUGC.exe: $Release"
 }
 $data = Join-Path $Release 'Data'
 New-Item -ItemType Directory -Force -Path (Join-Path $data 'Anchors'), (Join-Path $data 'Workflows') | Out-Null

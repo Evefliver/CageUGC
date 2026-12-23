@@ -1,27 +1,77 @@
-# CageUGC 0.8.0 使用与操控
+# CageUGC 使用与操控
 
-首次打开主桌面时显示使用风险与免责声明。在软件左下角的「使用声明」可以重新查看，发布包也带有 `使用声明.md`。账号与平台规则以官方协议和公告为准。 [原神游戏使用许可及服务协议](https://fastcdn.mihoyo.com/static-resource-v2/2026/11/06/af30530fba8d0e718fec7630aacccfc6_5312280646659390797.pdf)
+本文档随发布包分发，打包时复制为压缩包内的 `README.md`。当前对应版本为 `1.0.0`，仓库根目录的 `README.md` 提供更完整的构建、MCP 接入和许可证说明。
 
-主桌面可以开启「专注预览」来收起左侧导航。打开工具页时会把桌面工具栏所在空间交给表格、表单和内容。设置与共享资料在宽窗口内左右布局，在窄窗口内改为上下布局。
+## 目录与首次启动
 
-「暂停 AI」会中断正在运行的分身自动操作。手动接管遇到 AI 正在占用时，会先暂停本次自动操作，再等待控制权释放。确认当前界面后，可用「恢复 AI」继续。
+把发布包解压到当前用户有读写权限的目录，运行 `CageUGC.exe` 或 `CageUGC-Start.cmd`。程序会把 `Data/` 写在程序所在目录下，不要解压到需要管理员权限才能写入的系统目录。
 
-## MCP 画面与动作
+首次启动会显示“使用风险与免责声明”窗口：
 
-这组接口参考 Skydive 同时观察和执行的做法。CageUGC 在本机对比分身窗口画面，变化后按需传回 JPEG。普通应用仍可用 `cage_ui` 查询控件并按控件操作。 [OpenAI 对 Skydive 的技术介绍](https://openai.com/index/meet-skydive/)
+- 点击“我已阅读，继续使用”进入主界面，并在 `Data/usage-notice-v1.accepted` 写入确认标记。后续启动不再弹窗。
+- 点击“退出”或直接关窗会退出程序，退出码为 `0`，不会写入同意标记。
+- 主界面左下角的“使用声明”按钮可以随时重新打开全文。
 
-| 工具 | 参数示例 | 返回 |
-| --- | --- | --- |
-| `cage_desktop_watch` | `{"window":"2034A"}` | 一张窗口图及 `frame`、区域、前台状态 |
-| `cage_desktop_watch` | `{"window":"2034A","after":"上次 frame","waitMs":1500}` | 画面变化时返回新帧，超时只返回 `changed:false` |
-| `cage_desktop_action` | `{"frame":"观测返回的 frame","action":"click","point":[0.5,0.3]}` | 复核窗口与点击附近的像素，通过后输入 |
-| `cage_desktop_action` | `{"frame":"观测返回的 frame","action":"key","value":"Ctrl+S"}` | 复核窗口与画面后发送组合键 |
+## 分身连接与工作台
 
-鼠标坐标以返回画面的宽高归一化为 0–1。帧最多保留 30 秒，对它所在窗口成功输入后需要重新观察。窗口移动、失焦、遮挡或相关像素改变时，动作返回 `CG332` 和重新观察的参数。客户端可以同时等画面和调用其他工具，或用 MCP 取消通知终止观察。权限继续由分身工作台和多 AI 租约管理。
+连接本机子会话前，系统需要已启用 Windows 本机 RDP 子会话功能。程序只检测开关状态，不会自行开启。未开启时连接报 `CG105`。管理员开启方法（在管理员 PowerShell 中运行一次）：
 
-## 验收
+```powershell
+Add-Type -Namespace Wts -Name Native -MemberDefinition '[DllImport("wtsapi32.dll")] public static extern bool WTSEnableChildSessions();'
+[void][Wts.Native]::WTSEnableChildSessions()
+```
 
-- 公开 CI 与发布流水线在干净 Windows 环境运行本地离线回归（72 项基础检查，装有 `en-US` OCR 语言包时 73 项）、`tests/mcp-smoke.cjs --offline`（6 项纯本地 MCP 协议/schema/目录检查，不连接分身管道），以及解压包的**首次启动 GUI 冒烟**（验证弹出使用声明、确认后进入主界面、正常退出码 0 且无错误日志）。0.8.1 起回归新增使用声明文本加载检查（对应 `73` 项全量计数）。
-- 隔离发布包首次打开时显示声明，确认后记录到该测试安装目录。重开后可直接启动。临时分身在 1600×900 下约 4.4 秒就绪，测试结束后已注销。
-- 在分身内的测试记事本中，画面静止时返回状态而省略图片，观察期间 MCP 能并行响应。按帧输入后用 UIA 读回了测试文字，重复使用帧和窗口内容变化后的旧帧均收到 `CG332`。
-- 在一次等待流程中，暂停信号发出到收到 `CG310` 回执约 66 ms。实机测试对象为 Windows 记事本。
+同一台机器同一时间只能有一个已连接的本机子会话。主界面支持两种连接方式：
+
+- “连接本机分身”连接系统当前子会话，并把分身工作台投递到该会话运行。
+- “迁入已有分身”输入会话号后连接已存在的子会话（对应命令行 `--migrate <会话号>`）。
+
+主桌面窗口标题为 `CageUGC · 分身画面`，工作台窗口标题为 `CageUGC 工作台 · 会话 N`。工作台必须在非控制台的分身会话里运行，否则报 `CG101`。
+
+关闭主窗口时，如果当前窗口仍连接着分身，程序会询问是否注销分身；取消则只关闭画面，保留子会话运行。“注销分身”按钮需要连续点击两次确认。
+
+## 键鼠、截图与 OCR
+
+- 键鼠输入要求工作台已开启 MCP 键鼠许可，目标窗口处于前台，且当前输入桌面为 `Default`。未开启许可时拒绝发送；锁屏或 UAC 授权桌面下报 `CG104`。
+- `cage_ui` 读取 UI Automation 控件树并返回快照 `rev`。控件动作前会核对快照是否仍然有效，失效返回 `CG321`。`click` 要求窗口在前台，后台窗口请用 `invoke`、`toggle` 或 `select`。
+- `cage_window_capture` 用 Windows Graphics Capture 捕获指定窗口，窗口被遮挡也可以抓取。
+- `cage_ocr` 使用 Windows 自带 OCR。设置里 OCR 语言留空时按系统用户配置语言识别，填 `zh-CN`、`en-US` 等标签时要求系统已安装对应语言包，失败报 `CG307`。
+- 外观默认浅色主题，主桌面与分身可以分别设置浅色或深色，分身默认跟随主界面设置。配置文件为 `Data/settings.json`。
+
+## 随包内容
+
+发布包顶层目录为 `CageUGC-<版本>-win-x64/`，主要文件包括：
+
+- `CageUGC.exe`、`CageUGC.dll` 等 .NET 10 自包含运行文件。
+- `QxWindowCapture.dll`（WGC 窗口捕获原生库）和 `CageUGC.Ocr.exe`（Windows OCR 助手）。
+- `CageUGC-Start.cmd`（一键启动入口）、`CageUGC-Workspace.cmd`（工作台入口）和 `使用声明.md`。
+- `Workflows.json`（5 个 `miliastra.*` 工作流定义）、`Anchors/`（15 组锚点图片与配置）和 `Assets/` 内的辅助脚本资源。
+- `licenses/`（.NET 运行时许可证与 GPL-3.0 文本）和 `THIRD-PARTY-NOTICES.md`。
+
+压缩包内不包含 `Data/` 目录或 `settings.json`。首次运行后生成的 `Data/` 里有以下子目录：`Logs`、`Captures`、`Network`、`Projects`、`Exchange`、`Anchors`、`Workflows`、`Browser` 和 `Automation`。
+
+## 测试与发布验收
+
+当前版本的自动检查包括：
+
+- 离线回归测试：基础为 72 项。测试机装有 `en-US` OCR 语言包时额外执行 1 项 OCR 检查，总计 73 项。未安装该语言包时进程退出码仍为 `0`，需检查输出 JSON 中的 `ocrExit` 与 `count`。
+- 离线 MCP 冒烟：`node tests/mcp-smoke.cjs <exe路径> --offline`，检查 6 组内容（含 54 个工具 schema 验证）。
+- 首启 GUI 冒烟：对不含 `Data/` 的全新解压目录运行仓库 `tools/Test-FirstRunSmoke.ps1`，实测免责声明弹窗、接受流程和退出码 `0`。
+
+GitHub Actions 的 `CI` 和 `Release` 工作流会在干净 Runner 上从源码编译原生库，并在打包后重新解压 zip 运行上述测试。流水线不启动游戏，也不连接真实子会话做键鼠联机测试。
+
+本地手动发布流程：
+
+1. 确认 `src/CageUGC/CageUGC.csproj` 里的三个版本字段与目标发布版本一致：`Version`、`FileVersion` 和 `InformationalVersion`。
+2. 在仓库根目录运行 `tools/Test-PublicTree.ps1`（加 `-TrackedOnly` 参数），检查隐私模式与忽略规则。
+3. 运行 `tools/Build-Release.ps1` 生成 `artifacts/release/CageUGC-<版本>-win-x64.zip` 和 `.sha256`。
+4. 对新压缩包做全新目录解压，运行离线 MCP 冒烟和 `Test-FirstRunSmoke.ps1` 后再打标签发布。
+
+## 相关文档
+
+以下路径指仓库内文件（解压后的软件包内只附带其中部分文档）：
+
+- 仓库 `docs/MCP-TOOLS.md`：MCP 工具说明。
+- 仓库 `PROTOCOL.md`：多 AI 协作协议说明。
+- 仓库 `docs/GENSHIN-EDITOR-AUTOMATION.md`：原神编辑器自动化本地测试记录。
+- 使用声明全文见安装目录下的 `使用声明.md`，或仓库 `src/CageUGC/Assets/USAGE-NOTICE.md`。

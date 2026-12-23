@@ -1,52 +1,71 @@
-# CageUGC 测试说明
+# 测试与 CI 门禁说明
 
-仓库把测试分为**可离线运行的安全回归**与**需要真实分身环境的本地手动测试**。公开 CI（`.github/workflows/ci.yml`）只运行第一类，绝不会在你或云端的分身里启动游戏或发送键鼠输入。
+本目录包含离线回归测试工程 `CageUGC.Tests.csproj`、离线 MCP 冒烟脚本 `mcp-smoke.cjs`，以及联机测试脚本。需要连接真实游戏窗口或发送键鼠的脚本只应在测试分身里运行。
 
-## 1. 离线安全测试（CI 与发布流水线默认执行）
-
-### 本地 C# 回归测试（72 项基础检查；装有 `en-US` OCR 语言包时为 73 项）
+## 离线回归测试
 
 ```powershell
 dotnet run --project tests/CageUGC.Tests.csproj -c Release
 ```
 
-覆盖视口比例/尺寸、主题持久化、节流/坐标映射、OCR 目标合并、锚点阈值、脚本录制/回放、多 AI 租约、共享工作区、PCAP/PCAPNG 解析、设置原子写入与损坏恢复、路径穿越拦截、运行库检测、CPU 采样、使用声明文本加载，以及本机 Windows OCR（`en-US`）测试图识别。所有测试产物只写入测试输出目录下的 `Data/`，不读写桌面安装的 `Data/`。
+测试把运行数据写入测试输出目录下的 `Data/`。测试结束时在标准输出末尾打印 JSON 摘要，常用字段为 `count`、`ocrExit` 和 `checks`。进程退出码非 `0` 表示有测试断言失败。
 
-- 末尾会输出一段 JSON 摘要（`count` 为通过项数，`ocrExit` 为 `CageUGC.Ocr.exe` 退出码）。
-- 若本机没有安装 Windows `en-US` OCR 语言包，`ocrExit` 会非 0（`ocrProblem` 中给出原因），此时非 OCR 的 72 项全部通过且进程退出码仍为 0；本机 `zh-Hans-CN` 等已安装语言 OCR 仍可正常使用。CI 在 Runner 上安装 `en-US` OCR 能力并强制要求 `ocrExit=0` 且 73 项全过。
+关于 72 项和 73 项的区别：
 
-### 离线 MCP stdio 冒烟（6 项纯本地检查）
+- 不依赖 OCR 语言包的基础项共 72 个，全部通过时 `count` 为 `72`。
+- 第 73 项是 `Windows OCR fixture`，要求系统安装 `en-US` Windows OCR 语言包。该项单独在子进程里执行，子进程退出码记录在 `ocrExit` 中。
+- 缺少 `en-US` 语言包时，`ocrExit` 非 `0`，外层测试进程退出码仍为 `0`，`count` 为 `72`。因此判断结果时要同时检查进程退出码和 JSON 里的 `count` / `ocrExit`。
 
-`tools/Build-Release.ps1` 实际产物是 `artifacts/release/CageUGC-<版本>-win-x64.zip`（临时 staging 目录在打包后已删除）。先解压再运行 `mcp-smoke.cjs`（也可直接指向本地 `dotnet publish` 输出目录中的 `CageUGC.exe`）：
+## 发布包离线验证
 
-```powershell
-# 以当前仓库版本 0.8.1 为例：先解压发布 zip，再传入解压后的 CageUGC.exe 路径
-Expand-Archive -LiteralPath .\artifacts\release\CageUGC-0.8.1-win-x64.zip -DestinationPath .\artifacts\mcp-smoke -Force
-node tests/mcp-smoke.cjs ".\artifacts\mcp-smoke\CageUGC-0.8.1-win-x64\CageUGC.exe" --offline
-```
-
-只验证 stdio 握手、`tools/list` 工具数量与关键 schema（含窗口捕获与 `cage_ui`）、本地 `cage_tool_catalog` 与 `cage_workflow_list`、未知工具 `-32602` 校验以及进程存活。**不打开任何命名管道**（内部以非分身会话号启动并跳过 `SessionPipe` 转发）。
-
-## 2. 公开树隐私与许可证卫生检查
+假设已从 Release 下载 `CageUGC-1.0.0-win-x64.zip`，解压到 `artifacts/pkg-verify` 后运行：
 
 ```powershell
-# 检查已 git 暂存/跟踪的公开文件（Windows 自带 PowerShell 5.1 与 PowerShell 7 均可运行）
-powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
+Expand-Archive -LiteralPath .\CageUGC-1.0.0-win-x64.zip -DestinationPath .\artifacts\pkg-verify -Force
+$pkg = '.\artifacts\pkg-verify\CageUGC-1.0.0-win-x64'
+
+# 1. 确认没有夹带运行数据
+if (Test-Path "$pkg\Data") { throw 'zip contains Data directory' }
+
+# 2. 非交互自检（不弹窗，写出 JSON 后退出码为 0）
+& "$pkg\CageUGC.exe" --check-install "$env:TEMP\cage-install-check.json"
+
+# 3. 离线 MCP 冒烟（需要 Node.js）
+node .\tests\mcp-smoke.cjs (Resolve-Path "$pkg\CageUGC.exe").Path --offline
+
+# 4. 全新首启 GUI 冒烟（必须用还没启动过的干净解压目录）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-FirstRunSmoke.ps1 -PackageDir (Resolve-Path $pkg).Path
 ```
 
-检查项包括本机用户名/机器名/历史账号标识、Windows 绝对盘符路径、显式 `UID + 数字`、API Token / 私钥、内网 IP，以及 `Data/`、`settings.json`、抓包文件、`evidence/`、预编译 `.exe/.dll/.zip` 是否误入源码树。它不会读取 `*.png` / `*.jpg` 等二进制图像内容，因此图像资产需在提交前由维护者人工确认无个人信息。
+第 2 步的 `--check-install` 只向指定路径写出一份 JSON（字段有 `version`、`session`、`console`、`isRemote`、`settings` 和 `ocr`），不弹窗，正常完成时不创建 `Data/` 目录。
 
-## 3. 本地实机手动脚本（不在 CI 运行）
+第 4 步会真实启动 GUI 并点击同意按钮，运行后目录里会留下 `Data/` 和同意标记。脚本启动前会检查目录里不能已有 `Data/`。要测第二次启动或直接测取消分支，请另外解压一个新目录再运行。
 
-以下脚本会连接正在运行的 CageUGC 工作台命名管道，部分会修改工作台 `settings.json`、`team.json` 或**启动游戏/分身**。请在隔离的测试安装目录和测试存档中运行，**不要**把输出写进会提交到 Git 的目录：
+## CI 与 Release 门禁逻辑
 
-| 脚本 | 用法 | 作用与注意事项 |
-| --- | --- | --- |
-| `tests/mcp-smoke.cjs <exe>` | 不带第 2 参数或传控制器会话号 | 不带参数时走 `--auto` 并连接当前主控查看器命名管道做联机 MCP 检查；传会话号时验证控制台会话拒绝输入。仅在本机已有对应在线工作台时运行。 |
-| `tests/computer-use-bench.cjs <exe> [out.json]` | 需已连接的活动分身并开启 `inputAllowed` | 运行 UIA `cage_ui` 与截图/OCR 基准，会启动记事本、开关 CageUGC 任务管理器并清理。 |
-| `tests/minimal-release.cjs <exe> [out.json]` | 需干净分身测试环境 | 验证分身启动、团队/共享工具 schema 与特定自启动项保护行为。 |
-| `tests/live-collaboration.cjs <exe> [out.json]` | 多 AI 联机实机协作 | 连接在线工作台验证多 AI 租约和共享区；运行期间临时调整 `team.json`（脚本会尝试恢复原文件）。 |
-| `tests/live-migration.cjs <exe> <session> [out.json]` | 需指定在线分身会话号 | **会调用 `cage_launch {app:"game"}` 尝试启动游戏**并测试文件交换，仅限专门测试机和测试账号。 |
-| `dotnet run --project tests/CageUGC.Tests.csproj -c Release -- --viewer <参数>` | 本地查看器冒烟（手动） | 调用 `ViewerSmoke.Run`，属于需要本机桌面环境的特殊入口，参数语义以 `tests/ViewerSmoke.cs` 源码为准。 |
+`.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 在干净 `windows-latest` Runner 上执行以下步骤：
 
-任何生成的 JSON 摘要、截图或日志如果要保留，请放在已被 `.gitignore` 忽略的 `evidence/`（任意层级）或系统临时目录中，**不要提交到公开仓库**。
+1. `Test-PublicTree.ps1 -TrackedOnly` 检查跟踪文件和 `.gitignore`。
+2. `Build-Native.ps1` 用 MSVC 从源码编译原生库 `QxWindowCapture.dll`。
+3. 运行离线回归测试，门禁规则如下：
+   - `count` 小于 72 判失败。
+   - `ocrExit` 为 `0` 时，要求 `count` 不少于 73，且通过列表含 `Windows OCR fixture`。
+   - `ocrExit` 非 `0` 时只输出警告。
+   - “使用声明从嵌入资源加载”这一项必须在通过列表中。
+4. `Build-Release.ps1` 生成 zip 与 `.sha256`。CI 与 Release 的版本号均从 `CageUGC.csproj` 的 `Version` 读取。
+5. 解压 zip 到临时目录并检查：
+   - 无 `Data/` 目录，且包含 `使用声明.md`。
+   - 包内 `QxWindowCapture.dll` 哈希与源码构建产物一致。
+   - 程序集文件版本以 csproj 的 `Version` 开头。
+6. 对解压出的 exe 运行 `tests/mcp-smoke.cjs --offline`，要求退出码为 `0` 且通过项为 6 项。
+7. 用 Windows PowerShell 5.1（`powershell`）对该目录运行 `tools/Test-FirstRunSmoke.ps1`：确认首启弹窗出现、同意按钮可用、主窗口打开、进程退出码为 `0`，且 `Data/Logs/` 中没有错误级日志。
+
+以上门禁均在 Runner 上离线执行，不启动原神客户端，也不连接真实子会话测试键鼠输入。
+
+## 联机测试脚本
+
+目录中的 `computer-use-bench.cjs`、`skylark-bench.cjs` 和其他联机脚本会真实发送键鼠或连接工作台。运行前请先确认：
+
+- 你在专用的测试分身会话里运行它们，而不是日常办公桌面。
+- 工作台已开启键鼠许可，输入目标不会误触真实账号操作。
+- 运行 `docs/examples/yx-automation/` 的脚本前，先执行该目录的 `install.ps1`，把锚点和工作流复制到测试安装目录的 `Data/` 下。

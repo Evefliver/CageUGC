@@ -10,12 +10,12 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\CageUGC.ico</ApplicationIcon>
-    <Version>0.8.1</Version>
-    <FileVersion>0.8.1.1223</FileVersion>
-    <InformationalVersion>0.8.1+20261223.2</InformationalVersion>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.1223</FileVersion>
+    <InformationalVersion>1.0.0+20261223</InformationalVersion>
     <Authors>Evefliver</Authors>
     <Copyright>Copyright (c) 2026 Evefliver</Copyright>
-    <Description>CageUGC — Windows x64 子会话分身桌面与 UGC 自动化工作台</Description>
+    <Description>面向 Windows x64 子会话的分身桌面与自动化工作台</Description>
     <RepositoryUrl>https://github.com/Evefliver/CageUGC</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <IsPackable>false</IsPackable>
