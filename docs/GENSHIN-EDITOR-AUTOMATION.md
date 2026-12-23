@@ -44,13 +44,14 @@
 ## 用法
 
 ```powershell
-# 自动查找仓库 release/ 下最新的 CageUGC-*-win-x64 目录（也可用 $env:CAGEUGC_EXE 覆盖）
-$pkg = Get-ChildItem .\release\CageUGC-*-win-x64 -Directory |
+# 先用 Expand-Archive 把 Build-Release.ps1 产出的 zip 解压到 artifacts/release/，自动选择最新的已解压目录（也可用 $env:CAGEUGC_EXE 覆盖）
+$pkg = Get-ChildItem .\artifacts\release\CageUGC-*-win-x64 -Directory -ErrorAction SilentlyContinue |
   Sort-Object { [version](($_.Name -replace '^CageUGC-','') -replace '-win-x64$','') } -Descending |
   Select-Object -First 1
+if (-not $pkg) { throw "请先用 Expand-Archive 解压 artifacts/release/CageUGC-*-win-x64.zip 后再运行。" }
 $exe = Join-Path $pkg.FullName 'CageUGC.exe'
-# 1) 安装锚点/工作流（一次性；自动选择最新发布目录，也可传 -Release 指定）
-pwsh -File docs\examples\yx-automation\install.ps1 -Release $pkg.FullName
+# 1) 安装锚点/工作流（一次性；自动选择最新解压目录，也可传 -Release 指定）
+powershell -NoProfile -ExecutionPolicy Bypass -File docs\examples\yx-automation\install.ps1 -Release $pkg.FullName
 # 2) 监督脚本
 $env:CAGEUGC_EXE = $exe   # 可选；设置后覆盖 yx.mjs 的默认查找路径
 node docs\examples\yx-automation\yx.mjs classify      # 当前页面 + 各锚点分数

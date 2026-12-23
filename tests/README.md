@@ -4,19 +4,25 @@
 
 ## 1. 离线安全测试（CI 与发布流水线默认执行）
 
-### 本地 C# 回归测试（71+ 项）
+### 本地 C# 回归测试（72 项基础检查；装有 `en-US` OCR 语言包时为 73 项）
 
 ```powershell
 dotnet run --project tests/CageUGC.Tests.csproj -c Release
 ```
 
-覆盖视口比例/尺寸、主题持久化、节流/坐标映射、OCR 目标合并、锚点阈值、脚本录制/回放、多 AI 租约、共享工作区、PCAP/PCAPNG 解析、设置原子写入与损坏恢复、路径穿越拦截、运行库检测、CPU 采样，以及本机 Windows OCR（`en-US`）测试图识别。所有测试产物只写入测试输出目录下的 `Data/`，不读写桌面安装的 `Data/`。
+覆盖视口比例/尺寸、主题持久化、节流/坐标映射、OCR 目标合并、锚点阈值、脚本录制/回放、多 AI 租约、共享工作区、PCAP/PCAPNG 解析、设置原子写入与损坏恢复、路径穿越拦截、运行库检测、CPU 采样、使用声明文本加载，以及本机 Windows OCR（`en-US`）测试图识别。所有测试产物只写入测试输出目录下的 `Data/`，不读写桌面安装的 `Data/`。
+
+- 末尾会输出一段 JSON 摘要（`count` 为通过项数，`ocrExit` 为 `CageUGC.Ocr.exe` 退出码）。
+- 若本机没有安装 Windows `en-US` OCR 语言包，`ocrExit` 会非 0（`ocrProblem` 中给出原因），此时非 OCR 的 72 项全部通过且进程退出码仍为 0；本机 `zh-Hans-CN` 等已安装语言 OCR 仍可正常使用。CI 在 Runner 上安装 `en-US` OCR 能力并强制要求 `ocrExit=0` 且 73 项全过。
 
 ### 离线 MCP stdio 冒烟（6 项纯本地检查）
 
+`tools/Build-Release.ps1` 实际产物是 `artifacts/release/CageUGC-<版本>-win-x64.zip`（临时 staging 目录在打包后已删除）。先解压再运行 `mcp-smoke.cjs`（也可直接指向本地 `dotnet publish` 输出目录中的 `CageUGC.exe`）：
+
 ```powershell
-# 参数 1：CageUGC.exe 路径；参数 2：固定 --offline
-node tests/mcp-smoke.cjs ".\release\CageUGC-0.8.0-win-x64\CageUGC.exe" --offline
+# 以当前仓库版本 0.8.1 为例：先解压发布 zip，再传入解压后的 CageUGC.exe 路径
+Expand-Archive -LiteralPath .\artifacts\release\CageUGC-0.8.1-win-x64.zip -DestinationPath .\artifacts\mcp-smoke -Force
+node tests/mcp-smoke.cjs ".\artifacts\mcp-smoke\CageUGC-0.8.1-win-x64\CageUGC.exe" --offline
 ```
 
 只验证 stdio 握手、`tools/list` 工具数量与关键 schema（含窗口捕获与 `cage_ui`）、本地 `cage_tool_catalog` 与 `cage_workflow_list`、未知工具 `-32602` 校验以及进程存活。**不打开任何命名管道**（内部以非分身会话号启动并跳过 `SessionPipe` 转发）。
@@ -24,8 +30,8 @@ node tests/mcp-smoke.cjs ".\release\CageUGC-0.8.0-win-x64\CageUGC.exe" --offline
 ## 2. 公开树隐私与许可证卫生检查
 
 ```powershell
-# 检查已 git 暂存/跟踪的公开文件（GitHub Actions 与本地提交前推荐）
-pwsh -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
+# 检查已 git 暂存/跟踪的公开文件（Windows 自带 PowerShell 5.1 与 PowerShell 7 均可运行）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
 ```
 
 检查项包括本机用户名/机器名/历史账号标识、Windows 绝对盘符路径、显式 `UID + 数字`、API Token / 私钥、内网 IP，以及 `Data/`、`settings.json`、抓包文件、`evidence/`、预编译 `.exe/.dll/.zip` 是否误入源码树。它不会读取 `*.png` / `*.jpg` 等二进制图像内容，因此图像资产需在提交前由维护者人工确认无个人信息。

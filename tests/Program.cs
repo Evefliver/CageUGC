@@ -253,6 +253,15 @@ _ = perf.Read(Sessions.Current, 80);
 await Task.Delay(100);
 Check(perf.Read(Sessions.Current, 80).Cpu is >= 0 and <= 100, "session CPU delta sampling");
 
+string embeddedNotice = UsageNotice.LoadText(Path.Combine(Path.GetTempPath(), "cage-nonexistent-notice-dir-" + Guid.NewGuid().ToString("N")));
+Check(embeddedNotice.Contains("使用风险与免责声明", StringComparison.Ordinal) &&
+      embeddedNotice.Contains("账号与平台规则", StringComparison.Ordinal),
+    "usage notice loads from embedded g.resources");
+string defaultNotice = UsageNotice.LoadText();
+Check(defaultNotice.Contains("使用风险与免责声明", StringComparison.Ordinal) &&
+      defaultNotice.Trim().Length == embeddedNotice.Trim().Length,
+    "usage notice default loader returns full notice text");
+
 string image = Path.Combine(Store.Root, "ocr-fixture.jpg");
 using (var canvas = new Bitmap(800, 220, PixelFormat.Format24bppRgb))
 {

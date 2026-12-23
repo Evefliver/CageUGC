@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to build and publish (for example v0.8.0)
+        description: Existing tag to build and publish (for example v0.8.1)
         required: true
         type: string
+      notes_highlight:
+        description: Optional release-specific Markdown notes block placed at the top of the release notes
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -114,8 +119,9 @@ jobs:
             $matches = [regex]::Matches($text, '(?ms)^\{\s*\r?\n.*?^\}\s*$')
             if ($matches.Count -eq 0) { throw 'JSON summary block missing' }
             $json = $matches[$matches.Count - 1].Value | ConvertFrom-Json
-            if ($json.count -lt 70) { throw "Unexpected check count $($json.count)" }
-            if ($json.ocrExit -eq 0 -and ($json.count -ne 71 -or -not ($json.checks -contains 'Windows OCR fixture'))) {
+            if ($json.count -lt 72) { throw "Unexpected check count $($json.count)" }
+            if (-not ($json.checks -contains 'usage notice loads from embedded g.resources')) { throw 'Embedded usage notice regression check missing' }
+            if ($json.ocrExit -eq 0 -and ($json.count -lt 73 -or -not ($json.checks -contains 'Windows OCR fixture'))) {
               throw 'OCR exit 0 but fixture check missing'
             }
             $ocrNote = if ($json.ocrExit -eq 0) { "en-US OCR verified ($($json.count) checks passed)" } else { "en-US OCR pack unavailable on runner (exit $($json.ocrExit)); $($json.count) non-OCR checks passed" }
@@ -142,16 +148,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'Wrapped step completed successfully.'
 
-      - name: Verify archive and run offline MCP smoke from extracted zip
+      - name: Verify archive and run offline MCP and first-run smoke from extracted zip
         shell: pwsh
         run: |
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
             $PSNativeCommandUseErrorActionPreference = $false
-            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            [xml]$projXml = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\CageUGC.csproj') -Raw -Encoding UTF8
+            $version = ([string](($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1)).Version).Trim()
+            $pkgName = "CageUGC-$version-win-x64"
+            $zip = Join-Path $env:GITHUB_WORKSPACE "artifacts\release\$pkgName.zip"
+            if (-not (Test-Path $zip)) { throw "Release zip missing: $zip" }
             $dest = Join-Path $env:RUNNER_TEMP ('cage-rel-' + [guid]::NewGuid().ToString('N'))
             Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-            $pkg = Join-Path $dest 'CageUGC-0.8.0-win-x64'
+            $pkg = Join-Path $dest $pkgName
             $exe = Join-Path $pkg 'CageUGC.exe'
             if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
             if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing 使用声明.md' }
@@ -159,7 +169,7 @@ jobs:
             $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
             if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged native DLL hash mismatch' }
             $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
-            if (-not $ver.StartsWith('0.8.0')) { throw "Unexpected ProductVersion $ver" }
+            if (-not $ver.StartsWith($version)) { throw "Unexpected ProductVersion $ver" }
 
             $mcpOut = & node (Join-Path $env:GITHUB_WORKSPACE 'tests\mcp-smoke.cjs') $exe --offline 2>&1
             $mcpExit = $LASTEXITCODE
@@ -168,6 +178,10 @@ jobs:
             $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
             if ($mcpJson.count -ne 6) { throw "Expected 6 offline MCP checks, got $($mcpJson.count)" }
             "MCP_COUNT=$($mcpJson.count)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+            if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory created before first-run GUI smoke' }
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-FirstRunSmoke.ps1') -PackageDir $pkg
+            if ($LASTEXITCODE -ne 0) { throw "First-run GUI smoke failed with exit code $LASTEXITCODE" }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-verify-zip.ps1')
           [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
@@ -177,15 +191,21 @@ jobs:
 
       - name: Create or update GitHub Release and upload assets
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXTRA_NOTES: ${{ inputs.notes_highlight }}
         run: |
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
             $tag = $env:RELEASE_TAG
-            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            [xml]$projXml = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\CageUGC.csproj') -Raw -Encoding UTF8
+            $version = ([string](($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1)).Version).Trim()
+            $zip = Join-Path $env:GITHUB_WORKSPACE ("artifacts\release\CageUGC-" + $version + "-win-x64.zip")
             $shaFile = "$zip.sha256"
+            if (-not (Test-Path -LiteralPath $zip)) { throw "Built zip missing: $zip" }
             $sha = (Get-Content $shaFile -Raw).Trim().Split(' ')[0]
             $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -OutputPath $notesFile
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -PackageVersion $version -ExtraNotes $env:EXTRA_NOTES -OutputPath $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'New-ReleaseNotes.ps1 failed' }
 
             $ErrorActionPreference = 'Continue'

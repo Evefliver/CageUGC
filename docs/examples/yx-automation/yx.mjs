@@ -4,13 +4,15 @@ import {join} from 'node:path';
 import {readdirSync} from 'node:fs';
 const repoRoot=fileURLToPath(new URL('../../../',import.meta.url));
 function defaultExe(){
-  const releaseDir=join(repoRoot,'release');
-  try{
-    const names=readdirSync(releaseDir,{withFileTypes:true}).filter(d=>d.isDirectory()&&/^CageUGC-.+-win-x64$/.test(d.name)).map(d=>d.name);
-    names.sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
-    if(names.length) return join(releaseDir,names[0],'CageUGC.exe');
-  }catch{ /* release folder not created yet */ }
-  return join(releaseDir,'CageUGC-0.8.0-win-x64','CageUGC.exe');
+  for (const rel of ['release','artifacts/release']){
+    const releaseDir=join(repoRoot,...rel.split('/'));
+    try{
+      const names=readdirSync(releaseDir,{withFileTypes:true}).filter(d=>d.isDirectory()&&/^CageUGC-.+-win-x64$/.test(d.name)).map(d=>d.name);
+      names.sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
+      if(names.length) return join(releaseDir,names[0],'CageUGC.exe');
+    }catch{ /* release folder not extracted yet */ }
+  }
+  return join(repoRoot,'artifacts/release','CageUGC-0.8.1-win-x64','CageUGC.exe');
 }
 const EXE=process.env.CAGEUGC_EXE ?? defaultExe();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));

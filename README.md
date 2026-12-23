@@ -3,11 +3,13 @@
 [![CI](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml/badge.svg)](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-CageUGC 0.8.0+20261223.1 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
+CageUGC 0.8.1+20261223.2 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
 
 - 仓库地址：<https://github.com/Evefliver/CageUGC>；预编译 Windows x64 包见 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases)。
 - 许可证：主体采用 **MIT + NO CLAUDE（MITNC-1.0）**（`LicenseRef-MITNC-1.0`）——对其他主体给予 MIT 式授权，明确排除 Anthropic 及其关联方/代理/Claude 与爬虫等系统。该许可证属于**源码可用（source-available）**而非 OSI 认证开源许可证，详见下文[许可证与第三方组件](#许可证与第三方组件)。
 - 隐私边界：源码仓库和 Release 压缩包**不包含**本机 `Data/`、`settings.json`、个人绝对路径配置、抓包记录、日志或实机隐私截图。运行后产生的数据只保存在本机解压目录的 `Data/` 下。使用前请阅读 [`使用声明.md`](src/CageUGC/Assets/USAGE-NOTICE.md)。
+
+0.8.1 修复部分全新环境首次启动或左下角查看「使用声明」时读取声明文本失败的问题，同时完善离线构建脚本对 Windows 自带 PowerShell 5.1 与不同已装 Windows SDK 版本的支持，并在 CI/发布门禁中加入解压包首次启动 GUI 冒烟。
 
 0.8.0 加入首次使用声明、按帧连续观察与输入前复核、AI 暂停和专注预览。工具页使用独立布局，设置、协作与分身工作台随宽度调整分栏。见 [0.8.0 使用与操控](docs/DESKTOP-0.8.0.md)。
 
@@ -132,9 +134,9 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 
 ## 下载与运行（Windows x64）
 
-1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载最新的 `CageUGC-0.8.0-win-x64.zip`（也可下载对应 `.sha256` 文件核对哈希）。
+1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载最新的 `CageUGC-0.8.1-win-x64.zip`（也可下载对应 `.sha256` 文件核对哈希）。
 2. 解压到你有写权限的目录，双击 `CageUGC-Start.cmd`（或直接运行 `CageUGC.exe`）。发布包为 .NET 10 自包含版本，无需另外安装 .NET Desktop Runtime。
-3. 首次运行会在**该解压目录**下创建 `Data/`（`settings.json`、日志、截图、项目、文件交换和抓包数据），这些运行数据只留在你本机。请在首次打开时阅读并确认使用声明。
+3. 首次运行会弹出「使用风险与免责声明」，阅读并点击「我已阅读，继续使用」后进入主界面；运行数据保存在**该解压目录**下的 `Data/`（`settings.json`、日志、截图、项目、文件交换和抓包数据），只留在你本机。软件左下角「使用声明」可随时重新查看。
 
 ## 构建与测试（从源码）
 
@@ -143,28 +145,35 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 - Windows x64（启用 Windows 子会话功能）；
 - **.NET 10 SDK**（仓库 `global.json` 允许滚动到本机已安装的最新 .NET 10 feature band）；
 - **Visual Studio 2022/2026 或 Build Tools**（含 MSVC x64 C++ 工具集与 C++ CMake/桌面开发工作负载），用于编译原生 `QxWindowCapture.dll`；
-- **Windows 10/11 SDK**（含 `UnionMetadata\<版本>\Windows.winmd`；脚本会自动选择已安装的最高版本，也可通过环境变量 `CageOcrSdkVersion` 或 MSBuild 属性指定）。
+- **Windows 10/11 SDK**（含 `UnionMetadata\<版本>\Windows.winmd`；直接 `dotnet build` / `dotnet run` 也会自动选择已安装的最高版本元数据，无需手写版本号；也可通过环境变量或 MSBuild 属性 `CageOcrSdkVersion` / `CageOcrSdkMetadata` 指定）；
+- 构建脚本兼容 **Windows 10/11 自带的 Windows PowerShell 5.1**（`powershell.exe`）与 **PowerShell 7**（`pwsh`），未安装 PowerShell 7 也可完整构建与打包；运行 `tests/mcp-smoke.cjs` 需本机有 Node.js（20+）。
 
 原生窗口捕获组件不再依赖仓库中的预编译 DLL：MSBuild 默认执行 `tools/Build-Native.ps1`，用 MSVC 从 `src/QxWindowCapture/WindowCapture.cpp` 编译 `QxWindowCapture.dll` 和 OCR 辅助程序 `CageUGC.Ocr.exe`。
 
 ```powershell
+# 以下命令均使用 Windows 自带 PowerShell；已安装 PowerShell 7 的机器也可将 powershell -NoProfile -ExecutionPolicy Bypass -File 换成 pwsh -File
+
 # 一键构建干净发布包（编译原生 + C# 自包含发布 + 隐私门禁 + 打包 zip 与 .sha256）
-# 产物写入 artifacts/release/，包内顶层目录为 CageUGC-0.8.0-win-x64/，不含 Data/ 或 settings.json。
-pwsh -File tools/Build-Release.ps1
+# 产物写入 artifacts/release/CageUGC-<版本>-win-x64.zip（顶层目录为 CageUGC-<版本>-win-x64/，不含 Data/ 或 settings.json）
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-Release.ps1
 
 # 单独编译原生 WGC 捕获 DLL（输出到 src/CageUGC/obj/QxWindowCapture.dll）
-pwsh -File tools/Build-Native.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Build-Native.ps1
 
 # 运行本地回归测试（所有测试文件只写入测试输出目录自身的 Data，不碰桌面正在运行的安装）
-# 提示：在未安装 MSVC 开发机上临时调试时可加环境变量 $env:CageQxUsePrebuilt='true'（仅本地调试，正式构建/CI 默认关闭）。
 dotnet run --project tests/CageUGC.Tests.csproj -c Release
 
-# 对构建产物或解压后的发布包运行 6 项纯本地 MCP stdio 冒烟（不连接任何分身命名管道）
-node tests/mcp-smoke.cjs "<解压后的 CageUGC.exe 路径>" --offline
+# 对解压后的发布包运行 6 项纯本地 MCP stdio 冒烟（不连接任何分身命名管道）
+Expand-Archive -LiteralPath .\artifacts\release\CageUGC-0.8.1-win-x64.zip -DestinationPath .\artifacts\mcp-smoke -Force
+node tests/mcp-smoke.cjs ".\artifacts\mcp-smoke\CageUGC-0.8.1-win-x64\CageUGC.exe" --offline
 
 # 公开源码树卫生自检（检查个人路径、UID、令牌、运行时 Data/ 或二进制误提交）
-pwsh -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
 ```
+
+**无 MSVC 机器临时调试 C#（可选）**：仓库不跟踪预编译 `QxWindowCapture.dll`。若只想调试纯 C# 逻辑，请先从官方 Release zip 中取出 `QxWindowCapture.dll` 放到 `src/CageUGC/Assets/QxWindowCapture.dll`（该路径已被 `.gitignore` 忽略），再执行 `$env:CageQxUsePrebuilt='true'` 和 `dotnet run --project tests/CageUGC.Tests.csproj -c Release -p:CageQxUsePrebuilt=true`。仅在干净克隆上直接加 `-p:CageQxUsePrebuilt=true` 会因缺少该 DLL 而明确报错（正式构建与 CI 始终使用源码编译的 DLL）。
+
+**安全软件提示**：部分安全软件（如 HIPS 的「编译器防护」规则）可能拦截非前台交互启动的 `cl.exe` 写入 `.obj` 并报 `fatal error C1083: Permission denied`。如果遇到这类提示，请按你的安全软件弹窗放行 MSVC 编译器进程，或在自己的交互式开发终端（如 Developer PowerShell / Visual Studio 终端）中运行构建；不建议为编译关闭系统整体防护。
 
 需要查看分身在真实管道下的联机冒烟时，`tests/mcp-smoke.cjs` 仍保留原有的有参/无参分支；CI 默认只用 `--offline` 模式，避免在干净 Runner 上误连本机进程。`tests/minimal-release.cjs` 等需要真实分身与特定启动项的脚本仅作为本地手动测试工具。
 
@@ -172,7 +181,7 @@ pwsh -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
 
 ## 隐私与仓库卫生
 
-- `.gitignore` 排除了 `**/Data/`、`settings.json*`、`release/`、`artifacts/`、`.tmp/`、任意层级的 `evidence/`（含 `tests/evidence/`）、`研究/`、抓包文件（`*.pcap*`）、本机 MCP JSON 配置（`CageUGC-MCP.json` / `CageUGC-*-MCP.json`）以及旧的本地预编译 `src/CageUGC/Assets/QxWindowCapture.dll`。
+- `.gitignore` 排除了 `**/Data/`、settings.json*`、`release/`、`artifacts/`、`.tmp/`、任意层级的 `evidence/`（含 `tests/evidence/`）、`研究/`、抓包文件（`*.pcap*`）、本机 MCP JSON 配置（`CageUGC-MCP.json` / `CageUGC-*-MCP.json`）以及旧的本地预编译 `src/CageUGC/Assets/QxWindowCapture.dll`。
 - 发布脚本 `tools/Build-Release.ps1` 每次在全新的隔离 staging 目录执行 `dotnet publish`，再复制启动脚本、文档与许可证，并在压缩前后检查不存在 `Data/`、`settings.json`、抓包文件和个人路径/密钥模式；压缩包内固定以 `CageUGC-<版本>-win-x64/` 为顶层目录。
 - 历史实测文档中的个人路径、账号 UID、本地存档/分类名、窗口句柄和进程号已在公开前泛化或隐去。文档中的测试截图编号只是历史记录标签，对应的本地原始证据目录不随仓库公开。
 

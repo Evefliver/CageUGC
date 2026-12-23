@@ -1,23 +1,40 @@
 # Generate CageUGC release notes markdown (UTF-8 without BOM output).
-# Run under pwsh 7.
+# Compatible with Windows PowerShell 5.1 and PowerShell 7 (pwsh).
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Sha256,
-    [string]$RegCount = '71',
+    [string]$RegCount = '73',
     [string]$OcrNote = 'en-US OCR verified',
     [string]$McpCount = '6',
-    [string]$PackageVersion = '0.8.0',
-    [string]$InformationalVersion = '0.8.0+20261223.1',
+    [string]$PackageVersion = '',
+    [string]$InformationalVersion = '',
+    [string]$ExtraNotes = '',
     [Parameter(Mandatory = $true)][string]$OutputPath
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+if (-not $PackageVersion -or -not $InformationalVersion) {
+    $csprojPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'src\CageUGC\CageUGC.csproj'
+    [xml]$projXml = Get-Content -LiteralPath $csprojPath -Raw -Encoding UTF8
+    $pg = $projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1
+    if (-not $PackageVersion) { $PackageVersion = ([string]$pg.Version).Trim() }
+    if (-not $InformationalVersion) {
+        $infoNode = $pg.InformationalVersion
+        $InformationalVersion = if ($infoNode) { ([string]$infoNode).Trim() } else { $PackageVersion }
+    }
+}
+
+$extraBlock = ''
+if (-not [string]::IsNullOrWhiteSpace($ExtraNotes)) {
+    $extraBlock = "### 本版本更新`n`n" + $ExtraNotes.Trim() + "`n`n"
+}
+
 $template = @'
 ## CageUGC __VER__（InformationalVersion `__INFOVER__`）
 
-面向 Windows x64 分身桌面的独立工作台：隔离 RDP 子会话、实时画面预览、UIA / Windows Graphics Capture / OCR、原神千星奇域导航与本地 stdio MCP（54 个规范工具）。
+__EXTRA_NOTES__面向 Windows x64 分身桌面的独立工作台：隔离 RDP 子会话、实时画面预览、UIA / Windows Graphics Capture / OCR、原神千星奇域导航与本地 stdio MCP（54 个规范工具）。
 
 ### 下载与校验
 
@@ -44,6 +61,7 @@ __SHA256__
 
 - 离线本地回归通过（__REG_COUNT__ 项；__REG_OCR_NOTE__）
 - 解压发布包后离线 MCP stdio 冒烟通过（__MCP_COUNT__ 项纯本地检查，不连接任何命名管道）
+- 解压发布包在全新首次启动下显示使用声明弹窗，确认后进入主界面并以退出码 0 正常关闭（GUI 首启冒烟通过）
 - 包内 `QxWindowCapture.dll` 哈希与本源码构建产物一致；ProductVersion 以 `__VER__` 开头；无 `Data/` 或 `settings.json`
 - 注：桌面控制类实机联机测试（键鼠注入、子会话 RDP 与游戏链路）需要真实 Windows 交互分身，不在云端无分身 Runner 上执行。
 
@@ -56,6 +74,7 @@ __SHA256__
 
 $text = $template.Replace('__VER__', $PackageVersion).
     Replace('__INFOVER__', $InformationalVersion).
+    Replace('__EXTRA_NOTES__', $extraBlock).
     Replace('__SHA256__', $Sha256).
     Replace('__REG_COUNT__', $RegCount).
     Replace('__REG_OCR_NOTE__', $OcrNote).

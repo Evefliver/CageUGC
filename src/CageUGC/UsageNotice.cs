@@ -1,4 +1,7 @@
+using System.Collections;
 using System.Diagnostics;
+using System.Resources;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -12,12 +15,44 @@ internal static class UsageNotice
     internal static bool Acknowledged => File.Exists(Record);
     private const string Terms = "https://fastcdn.mihoyo.com/static-resource-v2/2026/11/06/af30530fba8d0e718fec7630aacccfc6_5312280646659390797.pdf";
 
+    internal static string LoadText(string? baseDirectory = null)
+    {
+        // WPF Application.GetResourceStream returns null for .md parts because WPF's ResourceContainer
+        // only exposes PackageParts with known resource MIME types. Read the published sibling file or
+        // the embedded .g.resources entry directly instead.
+        string dir = baseDirectory ?? AppContext.BaseDirectory;
+        foreach (string name in new[] { "使用声明.md", "USAGE-NOTICE.md" })
+        {
+            string path = Path.Combine(dir, name);
+            if (File.Exists(path)) return File.ReadAllText(path, Encoding.UTF8);
+        }
+
+        var assembly = typeof(UsageNotice).Assembly;
+        using Stream? manifest = assembly.GetManifestResourceStream(assembly.GetName().Name + ".g.resources");
+        if (manifest is not null)
+        {
+            using var resources = new ResourceReader(manifest);
+            foreach (DictionaryEntry entry in resources)
+            {
+                if (entry.Key is not string key ||
+                    !string.Equals(key, "assets/usage-notice.md", StringComparison.OrdinalIgnoreCase)) continue;
+                if (entry.Value is Stream stream)
+                {
+                    using (stream)
+                    using (var text = new StreamReader(stream, Encoding.UTF8, true))
+                        return text.ReadToEnd();
+                }
+                if (entry.Value is byte[] bytes) return Encoding.UTF8.GetString(bytes);
+            }
+        }
+        throw new InvalidOperationException("使用声明内容缺失：未找到随附的 使用声明.md 或内置资源 assets/usage-notice.md。");
+    }
+
     internal static DockPanel Page()
     {
         var page = Ui.Page(Title);
         var body = new StackPanel { MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(4, 0, 14, 12) };
-        var resource = Application.GetResourceStream(new Uri("/CageUGC;component/Assets/USAGE-NOTICE.md", UriKind.Relative));
-        using var reader = new StreamReader(resource.Stream);
+        using var reader = new StringReader(LoadText());
         while (reader.ReadLine() is { } line)
         {
             if (line.Length == 0 || line.StartsWith("# ", StringComparison.Ordinal)) continue;

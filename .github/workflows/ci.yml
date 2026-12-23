@@ -97,7 +97,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'Wrapped step completed successfully.'
 
-      - name: Run offline regression tests (71 checks)
+      - name: Run offline regression tests
         shell: pwsh
         run: |
           $wrapperBody = @'
@@ -111,9 +111,10 @@ jobs:
             $matches = [regex]::Matches($text, '(?ms)^\{\s*\r?\n.*?^\}\s*$')
             if ($matches.Count -eq 0) { throw 'Could not find JSON summary block in regression output' }
             $json = $matches[$matches.Count - 1].Value | ConvertFrom-Json
-            if ($json.count -lt 70) { throw "Unexpected check count $($json.count)" }
+            if ($json.count -lt 72) { throw "Unexpected check count $($json.count)" }
+            if (-not ($json.checks -contains 'usage notice loads from embedded g.resources')) { throw 'Embedded usage notice regression check missing' }
             if ($json.ocrExit -eq 0) {
-              if ($json.count -ne 71 -or -not ($json.checks -contains 'Windows OCR fixture')) { throw 'OCR exit 0 but fixture check not recorded' }
+              if ($json.count -lt 73 -or -not ($json.checks -contains 'Windows OCR fixture')) { throw 'OCR exit 0 but fixture check not recorded' }
             } else {
               Write-Warning "Windows OCR runtime exited with $($json.ocrExit) (en-US language pack unavailable on runner): $($json.ocrProblem). Non-OCR checks=$($json.count)."
             }
@@ -138,17 +139,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'Wrapped step completed successfully.'
 
-      - name: Verify release zip layout, native provenance and offline MCP smoke
+      - name: Verify release zip layout, native provenance and first-run smoke
         shell: pwsh
         run: |
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
             $PSNativeCommandUseErrorActionPreference = $false
-            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            [xml]$projXml = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\CageUGC.csproj') -Raw -Encoding UTF8
+            $version = ([string](($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1)).Version).Trim()
+            $pkgName = "CageUGC-$version-win-x64"
+            $zip = Join-Path $env:GITHUB_WORKSPACE "artifacts\release\$pkgName.zip"
             if (-not (Test-Path $zip)) { throw "Release zip missing: $zip" }
             $dest = Join-Path $env:RUNNER_TEMP ('cage-verify-' + [guid]::NewGuid().ToString('N'))
             Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
-            $pkg = Join-Path $dest 'CageUGC-0.8.0-win-x64'
+            $pkg = Join-Path $dest $pkgName
             $exe = Join-Path $pkg 'CageUGC.exe'
             if (-not (Test-Path $exe)) { throw 'CageUGC.exe missing after extraction' }
             if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
@@ -161,7 +165,7 @@ jobs:
 
             $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
             Write-Host "Packaged exe ProductVersion: $ver"
-            if (-not $ver.StartsWith('0.8.0')) { throw "Unexpected ProductVersion $ver" }
+            if (-not $ver.StartsWith($version)) { throw "Unexpected ProductVersion $ver" }
 
             $mcpOut = & node (Join-Path $env:GITHUB_WORKSPACE 'tests\mcp-smoke.cjs') $exe --offline 2>&1
             $mcpExit = $LASTEXITCODE
@@ -169,6 +173,10 @@ jobs:
             if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
             $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
             if ($mcpJson.count -ne 6) { throw "Expected 6 offline MCP checks, got $($mcpJson.count)" }
+
+            if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory created before first-run GUI smoke' }
+            & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-FirstRunSmoke.ps1') -PackageDir $pkg
+            if ($LASTEXITCODE -ne 0) { throw "First-run GUI smoke failed with exit code $LASTEXITCODE" }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-verify-zip.ps1')
           [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
