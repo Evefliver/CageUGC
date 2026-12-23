@@ -37,9 +37,9 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $false
           $ws = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
           try {
-            $archiveUrl = 'https://aka.doubaocdn.com/s/Tf0z3IYK6H'
-            $expectedArchiveSha = '2B0D3FFF38A083E563B0BC0267B9CA5736D82B1127047792090AF1720B647DBB'
-            $expectedArchiveBytes = 606300
+            $archiveUrl = 'https://aka.doubaocdn.com/s/0oYULdmJlR'
+            $expectedArchiveSha = 'D05D6739E5E3B54B7CCB40447A302CBD77049847421164C6DA113EE08182A871'
+            $expectedArchiveBytes = 605756
 
             $archive = Join-Path $env:RUNNER_TEMP 'cageugc-clean-source.tar.xz'
             curl.exe -sSL --retry 3 -o $archive $archiveUrl
@@ -113,21 +113,17 @@ jobs:
 
             git config user.name 'Evefliver'
             git config user.email '197350692+Evefliver@users.noreply.github.com'
-            git commit --no-verify -m 'feat: publish CageUGC 0.8.0 source and assets (MITNC-1.0)'
-            if ($LASTEXITCODE -ne 0) { throw "git commit failed: $LASTEXITCODE" }
-            git push origin main
-            if ($LASTEXITCODE -ne 0) { throw "git push origin main failed: $LASTEXITCODE" }
-            Write-Host "Pushed clean non-workflow source commit: $(git rev-parse HEAD)"
-          } catch {
-            $msg = ($_.ToString() -replace '\s+', ' ')
-            for ($i = 0; $i -lt [Math]::Min(6, [Math]::Ceiling($msg.Length / 125)); $i++) {
-              $chunk = $msg.Substring($i * 125, [Math]::Min(125, $msg.Length - $i * 125))
-              try {
-                $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'CageUGC-Clean-Apply' }
-                $body = @{ state = 'failure'; context = "apply-diag/$($i + 1)"; description = $chunk } | ConvertTo-Json -Compress
-                $null = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 15
-              } catch {}
+            git diff --cached --quiet
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host 'Non-workflow files already match snapshot; skipping commit.'
+            } else {
+              git commit --no-verify -m 'feat: update CageUGC 0.8.0 build scripts from source snapshot (MITNC-1.0)'
+              if ($LASTEXITCODE -ne 0) { throw "git commit failed: $LASTEXITCODE" }
+              git push origin main
+              if ($LASTEXITCODE -ne 0) { throw "git push origin main failed: $LASTEXITCODE" }
+              Write-Host "Pushed clean non-workflow source commit: $(git rev-parse HEAD)"
             }
+          } catch {
             throw
           }
 
