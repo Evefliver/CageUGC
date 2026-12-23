@@ -1,0 +1,40 @@
+name: URL Probe
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/url-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: probe-doubao-cdn
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - name: Download and verify clean source archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $url = 'https://aka.doubaocdn.com/s/OoDcISrTpr'
+          $dest = Join-Path $env:RUNNER_TEMP 'cageugc-source.tar.xz'
+          & curl.exe -fL --connect-timeout 20 --max-time 150 --retry 2 --retry-delay 3 -A 'Mozilla/5.0' -o $dest $url
+          if ($LASTEXITCODE -ne 0) { throw "curl failed: $LASTEXITCODE" }
+          $bytes = (Get-Item $dest).Length
+          $hash = (Get-FileHash $dest -Algorithm SHA256).Hash.ToUpperInvariant()
+          Write-Host "Downloaded bytes=$bytes SHA256=$hash"
+          if ($bytes -ne 597816) { throw "Byte size mismatch: $bytes" }
+          if ($hash -ne '0F3F2496AE3B49D75C9B386E742AA0576568AEEE9992231CF27B52F2986AAC79') { throw "SHA256 mismatch: $hash" }
+          $ex = Join-Path $env:RUNNER_TEMP 'cageugc-probe-ex'
+          New-Item -ItemType Directory -Force -Path $ex | Out-Null
+          & tar.exe -xJf $dest -C $ex
+          if ($LASTEXITCODE -ne 0) { throw "tar extract failed: $LASTEXITCODE" }
+          $count = @(Get-ChildItem -LiteralPath $ex -Recurse -File -Force).Count
+          Write-Host "Extracted files: $count"
+          if ($count -ne 155) { throw "Expected 155 extracted files, got $count" }
+          if (-not (Test-Path -LiteralPath (Join-Path $ex 'src\CageUGC\Assets\USAGE-NOTICE.md'))) { throw 'USAGE-NOTICE.md missing' }
+          if (-not (Test-Path -LiteralPath (Join-Path $ex 'src\CageUGC\Assets\CageUGC.ico'))) { throw 'CageUGC.ico missing' }
+          if (Test-Path -LiteralPath (Join-Path $ex 'src\CageUGC\Assets\QxWindowCapture.dll')) { throw 'Prebuilt QxWindowCapture.dll unexpectedly present' }
+          $lic = Get-Content -LiteralPath (Join-Path $ex 'LICENSE') -Raw -Encoding UTF8
+          if ($lic -notmatch 'MIT \+ NO CLAUDE License' -or $lic -notmatch 'Copyright \(c\) 2026 Evefliver') { throw 'MITNC LICENSE verification failed' }
+          Write-Host 'PROBE_PASSED'
