@@ -1,9 +1,11 @@
 # Build QxWindowCapture.dll from source (src/QxWindowCapture/WindowCapture.cpp).
+# Streams compiler output live, closes child stdin, enforces a timeout, and verifies exports.
 # ASCII-only script for compatibility with Windows PowerShell 5.1 and pwsh 7.
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    [string]$Output = ''
+    [string]$Output = '',
+    [int]$TimeoutSeconds = 240
 )
 
 Set-StrictMode -Version Latest
@@ -28,6 +30,7 @@ $objDir = Join-Path $projectDir ("obj\native\" + $Configuration)
 New-Item -ItemType Directory -Force -Path $objDir, $outDir | Out-Null
 
 $vcvars = Get-CageVcVarsPath
+Write-Host "Using vcvars64: $vcvars"
 $objFile = Join-Path $objDir 'WindowCapture.obj'
 $batchFile = Join-Path $objDir 'build-native.cmd'
 $exportsFile = Join-Path $objDir 'exports.txt'
@@ -37,19 +40,43 @@ $batchLines = @(
     'setlocal',
     'set "VSCMD_SKIP_SENDTELEMETRY=1"',
     'set "VSCMD_ARG_no_logo=1"',
-    ('call "' + $vcvars + '" >nul'),
+    ('echo [native] Calling vcvars64...'),
+    ('call "' + $vcvars + '"'),
     'if errorlevel 1 exit /b %errorlevel%',
-    ('cl.exe /nologo /std:c++20 /EHsc /O2 /MT /LD /DNDEBUG /Brepro /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" "' + $source + '" /Fo"' + $objFile + '" /Fe"' + $outFile + '" /link /NOLOGO /Brepro d3d11.lib dxgi.lib dwmapi.lib ole32.lib windowsapp.lib'),
+    ('echo [native] WindowsSdkDir=%WindowsSdkDir% WindowsSDKVersion=%WindowsSDKVersion%'),
+    ('echo [native] Compiling WindowCapture.cpp...'),
+    ('cl.exe /nologo /std:c++20 /EHsc /O2 /MT /LD /DNDEBUG /Brepro /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" "' + $source + '" /Fo"' + $objFile + '" /Fe"' + $outFile + '" /link /NOLOGO /Brepro d3d11.lib dxgi.lib dwmapi.lib ole32.lib windowsapp.lib <nul'),
     'if errorlevel 1 exit /b %errorlevel%',
-    ('dumpbin /exports "' + $outFile + '" > "' + $exportsFile + '"'),
+    ('echo [native] Checking exports...'),
+    ('dumpbin /exports "' + $outFile + '" > "' + $exportsFile + '" <nul'),
     'exit /b %errorlevel%'
 )
 [IO.File]::WriteAllLines($batchFile, $batchLines, [Text.Encoding]::ASCII)
 
-$buildOutput = @(& $env:ComSpec /d /c $batchFile 2>&1)
-$exitCode = $LASTEXITCODE
-foreach ($line in $buildOutput) { Write-Host ([string]$line) }
-if ($exitCode -ne 0) { throw "MSVC native build failed with exit code $exitCode" }
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $env:ComSpec
+$psi.Arguments = '/d /c "' + $batchFile + '"'
+$psi.WorkingDirectory = $objDir
+$psi.UseShellExecute = $false
+$psi.RedirectStandardInput = $true
+$psi.RedirectStandardOutput = $false
+$psi.RedirectStandardError = $false
+
+$p = New-Object System.Diagnostics.Process
+$p.StartInfo = $psi
+[void]$p.Start()
+$p.StandardInput.Close()
+
+$finished = $p.WaitForExit($TimeoutSeconds * 1000)
+if (-not $finished) {
+    Write-Host ("Native build timed out after $TimeoutSeconds seconds; killing process tree PID $($p.Id)")
+    try { & taskkill.exe /PID $p.Id /T /F } catch {}
+    Start-Sleep -Seconds 1
+    throw "MSVC native build timed out after $TimeoutSeconds seconds"
+}
+
+$p.WaitForExit()
+if ($p.ExitCode -ne 0) { throw "MSVC native build failed with exit code $($p.ExitCode)" }
 if (-not (Test-Path -LiteralPath $outFile)) { throw "MSVC reported success but output is missing: $outFile" }
 $exportsText = Get-Content -LiteralPath $exportsFile -Raw
 if ($exportsText -notmatch '\bCaptureEditorWindow\b') {

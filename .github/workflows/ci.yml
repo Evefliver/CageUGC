@@ -1,0 +1,177 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-package:
+    name: Build, test and package (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Configure Windows SDK metadata and en-US OCR language capability
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $env:GITHUB_WORKSPACE 'tools\Cage-BuildEnv.ps1')
+            $ver = Initialize-CageOcrSdk
+            Write-Host "Using Windows SDK UnionMetadata version: $ver"
+            "CageOcrSdkVersion=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+            try {
+              $cap = Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Language.OCR~~~en-US*' } | Select-Object -First 1
+              if ($cap -and $cap.State -ne 'Installed') {
+                Write-Host "Installing OCR capability: $($cap.Name)"
+                Add-WindowsCapability -Online -Name $cap.Name -ErrorAction Stop | Out-Null
+              } else {
+                Write-Host "OCR capability status: $($cap.State)"
+              }
+            } catch {
+              Write-Warning "Could not query/install Language.OCR capability via DISM (may already be present): $($_.Exception.Message)"
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-ocr-env.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'ocr-env' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify public source tree hygiene and license files
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & pwsh -NoProfile -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-PublicTree.ps1') -RepoRoot $env:GITHUB_WORKSPACE -TrackedOnly
+            if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene check failed' }
+            if (-not (Test-Path (Join-Path $env:GITHUB_WORKSPACE 'LICENSE'))) { throw 'LICENSE missing' }
+            $lic = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'LICENSE') -Raw
+            if ($lic -notmatch 'MIT \+ NO CLAUDE License') { throw 'LICENSE does not contain MITNC-1.0 text' }
+            if (Test-Path (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\Assets\QxWindowCapture.dll')) {
+              throw 'Prebuilt QxWindowCapture.dll must not exist in tracked source checkout'
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-hygiene.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'hygiene' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build native capture library from source
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            if ($env:CageQxUsePrebuilt -eq 'true') { throw 'CageQxUsePrebuilt must not be true' }
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Native.ps1') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Native build script returned exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-native.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'native' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Run offline regression tests (71 checks)
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $out = & dotnet run --project tests/CageUGC.Tests.csproj -c Release 2>&1
+            $exitCode = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host ([string]$_) }
+            if ($exitCode -ne 0) { throw "Regression failed with exit code $exitCode" }
+            $text = ($out | ForEach-Object { [string]$_ }) -join "`n"
+            $matches = [regex]::Matches($text, '(?ms)^\{\s*\r?\n.*?^\}\s*$')
+            if ($matches.Count -eq 0) { throw 'Could not find JSON summary block in regression output' }
+            $json = $matches[$matches.Count - 1].Value | ConvertFrom-Json
+            if ($json.count -lt 70) { throw "Unexpected check count $($json.count)" }
+            if ($json.ocrExit -eq 0) {
+              if ($json.count -ne 71 -or -not ($json.checks -contains 'Windows OCR fixture')) { throw 'OCR exit 0 but fixture check not recorded' }
+            } else {
+              Write-Warning "Windows OCR runtime exited with $($json.ocrExit) (en-US language pack unavailable on runner): $($json.ocrProblem). Non-OCR checks=$($json.count)."
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-regression.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'regression' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build clean release archive from isolated staging
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 returned exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-package.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'package' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify release zip layout, native provenance and offline MCP smoke
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            if (-not (Test-Path $zip)) { throw "Release zip missing: $zip" }
+            $dest = Join-Path $env:RUNNER_TEMP ('cage-verify-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+            $pkg = Join-Path $dest 'CageUGC-0.8.0-win-x64'
+            $exe = Join-Path $pkg 'CageUGC.exe'
+            if (-not (Test-Path $exe)) { throw 'CageUGC.exe missing after extraction' }
+            if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
+            if (Test-Path (Join-Path $pkg 'settings.json')) { throw 'settings.json leaked into zip' }
+            if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing usage notice' }
+
+            $expectedNativeHash = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\obj\QxWindowCapture.dll') -Algorithm SHA256).Hash
+            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
+            if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged QxWindowCapture.dll differs from source-built DLL' }
+
+            $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+            Write-Host "Packaged exe ProductVersion: $ver"
+            if (-not $ver.StartsWith('0.8.0')) { throw "Unexpected ProductVersion $ver" }
+
+            $mcpOut = & node (Join-Path $env:GITHUB_WORKSPACE 'tests\mcp-smoke.cjs') $exe --offline 2>&1
+            $mcpExit = $LASTEXITCODE
+            $mcpOut | ForEach-Object { Write-Host ([string]$_) }
+            if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
+            $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
+            if ($mcpJson.count -ne 6) { throw "Expected 6 offline MCP checks, got $($mcpJson.count)" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-verify-zip.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'verify-zip' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'

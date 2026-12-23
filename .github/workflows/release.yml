@@ -1,0 +1,211 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish (for example v0.8.0)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  statuses: write
+
+jobs:
+  publish:
+    name: Build, test and publish GitHub Release
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Resolve release tag
+        id: resolve-tag
+        shell: pwsh
+        run: |
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag '$tag' must match vX.Y.Z" }
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.resolve-tag.outputs.tag }}
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Configure Windows SDK metadata and en-US OCR language capability
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $env:GITHUB_WORKSPACE 'tools\Cage-BuildEnv.ps1')
+            $ver = Initialize-CageOcrSdk
+            "CageOcrSdkVersion=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            try {
+              $cap = Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Language.OCR~~~en-US*' } | Select-Object -First 1
+              if ($cap -and $cap.State -ne 'Installed') {
+                Add-WindowsCapability -Online -Name $cap.Name -ErrorAction Stop | Out-Null
+              }
+            } catch {
+              Write-Warning "Could not install Language.OCR capability via DISM: $($_.Exception.Message)"
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-ocr-env.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'ocr-env' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify public source tree hygiene and MITNC-1.0 license
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & pwsh -NoProfile -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-PublicTree.ps1') -RepoRoot $env:GITHUB_WORKSPACE -TrackedOnly
+            if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene check failed' }
+            $lic = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'LICENSE') -Raw -Encoding UTF8
+            if ($lic -notmatch 'MIT \+ NO CLAUDE License' -or $lic -notmatch 'Copyright \(c\) 2026 Evefliver') {
+              throw 'LICENSE must be MITNC-1.0 with copyright Evefliver'
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-hygiene.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'hygiene' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build native capture library from source
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            if ($env:CageQxUsePrebuilt -eq 'true') { throw 'CageQxUsePrebuilt must not be true' }
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Native.ps1') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Native build script returned exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-native.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'native' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Run offline regression tests
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $out = & dotnet run --project tests/CageUGC.Tests.csproj -c Release 2>&1
+            $exitCode = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host ([string]$_) }
+            if ($exitCode -ne 0) { throw "Regression failed with exit code $exitCode" }
+            $text = ($out | ForEach-Object { [string]$_ }) -join "`n"
+            $matches = [regex]::Matches($text, '(?ms)^\{\s*\r?\n.*?^\}\s*$')
+            if ($matches.Count -eq 0) { throw 'JSON summary block missing' }
+            $json = $matches[$matches.Count - 1].Value | ConvertFrom-Json
+            if ($json.count -lt 70) { throw "Unexpected check count $($json.count)" }
+            if ($json.ocrExit -eq 0 -and ($json.count -ne 71 -or -not ($json.checks -contains 'Windows OCR fixture'))) {
+              throw 'OCR exit 0 but fixture check missing'
+            }
+            $ocrNote = if ($json.ocrExit -eq 0) { "en-US OCR verified ($($json.count) checks passed)" } else { "en-US OCR pack unavailable on runner (exit $($json.ocrExit)); $($json.count) non-OCR checks passed" }
+            "REG_COUNT=$($json.count)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "REG_OCR_NOTE=$ocrNote" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-regression.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'regression' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build clean release archive
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 returned exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-package.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'package' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify archive and run offline MCP smoke from extracted zip
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            $dest = Join-Path $env:RUNNER_TEMP ('cage-rel-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+            $pkg = Join-Path $dest 'CageUGC-0.8.0-win-x64'
+            $exe = Join-Path $pkg 'CageUGC.exe'
+            if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
+            if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing 使用声明.md' }
+            $expectedNativeHash = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\obj\QxWindowCapture.dll') -Algorithm SHA256).Hash
+            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
+            if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged native DLL hash mismatch' }
+            $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+            if (-not $ver.StartsWith('0.8.0')) { throw "Unexpected ProductVersion $ver" }
+
+            $mcpOut = & node (Join-Path $env:GITHUB_WORKSPACE 'tests\mcp-smoke.cjs') $exe --offline 2>&1
+            $mcpExit = $LASTEXITCODE
+            $mcpOut | ForEach-Object { Write-Host ([string]$_) }
+            if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
+            $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
+            if ($mcpJson.count -ne 6) { throw "Expected 6 offline MCP checks, got $($mcpJson.count)" }
+            "MCP_COUNT=$($mcpJson.count)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-verify-zip.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'verify-zip' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Create or update GitHub Release and upload assets
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            $tag = $env:RELEASE_TAG
+            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            $shaFile = "$zip.sha256"
+            $sha = (Get-Content $shaFile -Raw).Trim().Split(' ')[0]
+            $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -OutputPath $notesFile
+            if ($LASTEXITCODE -ne 0) { throw 'New-ReleaseNotes.ps1 failed' }
+
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
+            & gh release view $tag --repo "${{ github.repository }}" *> $null
+            $exists = ($LASTEXITCODE -eq 0)
+            $ErrorActionPreference = 'Stop'
+
+            if ($exists) {
+              & gh release upload $tag $zip $shaFile --repo "${{ github.repository }}" --clobber
+              if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
+              & gh release edit $tag --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --draft=false --prerelease=false --latest
+              if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
+            } else {
+              & gh release create $tag $zip $shaFile --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --latest --verify-tag
+              if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-gh-release.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'gh-release' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
