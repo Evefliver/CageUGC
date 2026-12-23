@@ -17,10 +17,10 @@ concurrency:
 
 jobs:
   trigger:
-    name: Create v0.8.0 tag and dispatch Release
+    name: Verify v0.8.0 tag and dispatch Release
     runs-on: windows-latest
     steps:
-      - name: Create tag v0.8.0 at verified commit and dispatch release.yml
+      - name: Verify tag v0.8.0 target and dispatch release.yml
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -31,26 +31,16 @@ jobs:
           $targetSha = '9b41b7c75afd85f51dc8893efaf7d3cfd770edbb'
           $tag = 'v0.8.0'
 
-          $ErrorActionPreference = 'Continue'
-          & gh api "repos/$repo/git/ref/tags/$tag" *> $null
-          $exists = ($LASTEXITCODE -eq 0)
-          $ErrorActionPreference = 'Stop'
-
-          if ($exists) {
-            Write-Host "Tag $tag already exists; verifying target commit."
-          } else {
-            Write-Host "Creating tag $tag at $targetSha"
-            & gh api -X POST "repos/$repo/git/refs" -f ref="refs/tags/$tag" -f sha="$targetSha"
-            if ($LASTEXITCODE -ne 0) { throw "Failed to create tag ref for $tag" }
-          }
-
-          $lsOut = & git ls-remote "https://github.com/$repo.git" "refs/tags/$tag*" 2>&1
+          $lsOut = & git ls-remote "https://github.com/$repo.git" "refs/tags/$tag" 2>&1
           $lsOut | ForEach-Object { Write-Host ([string]$_) }
-          $tagLine = @($lsOut | Where-Object { "$_" -match "\srefs/tags/$tag\$" })
-          if ($tagLine.Count -eq 0) { throw "Tag ref refs/tags/$tag not found via ls-remote" }
-          $tagSha = (($tagLine[0].ToString()).Trim() -split '\s+')[0]
+          $tagLines = @($lsOut | Where-Object { [string]$_ -like "*refs/tags/$tag" })
+          if ($tagLines.Count -lt 1) { throw "Tag ref refs/tags/$tag was not returned by git ls-remote" }
+          $firstLine = [string]$tagLines[0]
+          $sepIndex = $firstLine.IndexOf("`t")
+          if ($sepIndex -lt 0) { $sepIndex = $firstLine.IndexOf(' ') }
+          $tagSha = $firstLine.Substring(0, $sepIndex).Trim()
+          Write-Host "Resolved tag $tag to commit $tagSha"
           if ($tagSha -ne $targetSha) { throw "Tag $tag points to $tagSha, expected $targetSha" }
-          Write-Host "Verified tag $tag points to $targetSha"
 
           & gh api -X POST "repos/$repo/actions/workflows/release.yml/dispatches" -f ref="main" -f "inputs[tag]=$tag"
           if ($LASTEXITCODE -ne 0) { throw "Failed to dispatch release.yml workflow" }
