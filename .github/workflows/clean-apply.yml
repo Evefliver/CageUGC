@@ -1,0 +1,268 @@
+name: Clean Apply Source
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/clean-apply.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  statuses: write
+
+concurrency:
+  group: clean-apply-source
+  cancel-in-progress: false
+
+jobs:
+  apply-and-verify:
+    name: Apply clean source and verify cloud build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout staging main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Stage verified non-workflow files and push to main
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $ws = [IO.Path]::GetFullPath($env:GITHUB_WORKSPACE)
+          try {
+            $archiveUrl = 'https://aka.doubaocdn.com/s/Tf0z3IYK6H'
+            $expectedArchiveSha = '2B0D3FFF38A083E563B0BC0267B9CA5736D82B1127047792090AF1720B647DBB'
+            $expectedArchiveBytes = 606300
+
+            $archive = Join-Path $env:RUNNER_TEMP 'cageugc-clean-source.tar.xz'
+            curl.exe -sSL --retry 3 -o $archive $archiveUrl
+            if ($LASTEXITCODE -ne 0) { throw "Snapshot download failed with exit code $LASTEXITCODE" }
+            $arcLen = (Get-Item -LiteralPath $archive).Length
+            $arcSha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+            Write-Host "Downloaded archive bytes=$arcLen sha256=$arcSha"
+            if ($arcLen -ne $expectedArchiveBytes -or $arcSha -ne $expectedArchiveSha) {
+              throw "Snapshot archive hash/size mismatch: bytes=$arcLen sha=$arcSha"
+            }
+
+            $cleanRoot = Join-Path $env:RUNNER_TEMP ('cage-clean-src-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $cleanRoot | Out-Null
+            tar.exe -xJf $archive -C $cleanRoot
+            if ($LASTEXITCODE -ne 0) { throw "tar extraction failed: $LASTEXITCODE" }
+
+            $manifestPath = Join-Path $cleanRoot '_snapshot-manifest.json'
+            if (-not (Test-Path -LiteralPath $manifestPath)) { throw 'Inner manifest missing in archive' }
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            $relKeys = @($manifest.files.PSObject.Properties.Name)
+            Write-Host "Inner manifest fileCount=$($manifest.fileCount), actual entries=$($relKeys.Count)"
+            if ($manifest.fileCount -ne 157 -or $relKeys.Count -ne 157) { throw "Unexpected manifest file count: $($manifest.fileCount) / $($relKeys.Count)" }
+
+            foreach ($rel in $relKeys) {
+              $fp = Join-Path $cleanRoot ($rel -replace '/', '\')
+              if (-not (Test-Path -LiteralPath $fp -PathType Leaf)) { throw "Missing extracted file: $rel" }
+              $h = (Get-FileHash -LiteralPath $fp -Algorithm SHA256).Hash
+              if ($h -ne $manifest.files.$rel) { throw "SHA256 mismatch for $rel" }
+            }
+            Remove-Item -LiteralPath $manifestPath -Force
+            Write-Host 'All 157 files verified individually against inner SHA256 manifest.'
+
+            if (-not (Test-Path -LiteralPath (Join-Path $ws '.git'))) { throw 'Workspace .git missing' }
+            $keepWorkflow = Join-Path $ws '.github\workflows\clean-apply.yml'
+            if (-not (Test-Path -LiteralPath $keepWorkflow -PathType Leaf)) { throw 'clean-apply.yml missing in checked-out main' }
+
+            Get-ChildItem -LiteralPath $ws -Force | Where-Object { $_.Name -notin @('.git', '.github') } | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName -Recurse -Force
+            }
+            $ghDir = Join-Path $ws '.github'
+            Get-ChildItem -LiteralPath $ghDir -Force | Where-Object { $_.Name -ne 'workflows' } | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName -Recurse -Force
+            }
+            Get-ChildItem -LiteralPath (Join-Path $ghDir 'workflows') -Force | Where-Object { $_.Name -ne 'clean-apply.yml' } | ForEach-Object {
+              Remove-Item -LiteralPath $_.FullName -Recurse -Force
+            }
+
+            Get-ChildItem -LiteralPath $cleanRoot -Force | Where-Object { $_.Name -ne '.github' } | ForEach-Object {
+              Copy-Item -LiteralPath $_.FullName -Destination $ws -Recurse -Force
+            }
+
+            Set-Location $ws
+            git config core.quotepath false
+            git config commit.gpgsign false
+            git config tag.gpgsign false
+            git add -A
+            if ($LASTEXITCODE -ne 0) { throw "git add -A failed: $LASTEXITCODE" }
+
+            $wfChanges = @(git diff --cached --name-only | Where-Object { $_.StartsWith('.github/workflows/') })
+            if ($wfChanges.Count -ne 0) { throw "Refusing GITHUB_TOKEN push touching workflows: $($wfChanges -join ', ')" }
+
+            $expectedNonWf = @($relKeys | Where-Object { -not $_.StartsWith('.github/workflows/') } | Sort-Object { $_ })
+            $expectedStaged = @(@($expectedNonWf) + @('.github/workflows/clean-apply.yml'))
+            $expectedStaged = @($expectedStaged | Sort-Object { $_ })
+            $staged = @(git -c core.quotepath=false ls-files)
+            $staged = @($staged | Sort-Object { $_ })
+            Write-Host "Expected staged files: $($expectedStaged.Count); actual staged: $($staged.Count)"
+            if ($staged.Count -ne $expectedStaged.Count) { throw "Staged count mismatch: $($staged.Count) vs $($expectedStaged.Count)" }
+            $sdiff = @(Compare-Object -ReferenceObject $expectedStaged -DifferenceObject $staged)
+            if ($sdiff.Count -ne 0) { throw "Staged file set differs: $($sdiff | Out-String)" }
+
+            git config user.name 'Evefliver'
+            git config user.email '197350692+Evefliver@users.noreply.github.com'
+            git commit --no-verify -m 'feat: publish CageUGC 0.8.0 source and assets (MITNC-1.0)'
+            if ($LASTEXITCODE -ne 0) { throw "git commit failed: $LASTEXITCODE" }
+            git push origin main
+            if ($LASTEXITCODE -ne 0) { throw "git push origin main failed: $LASTEXITCODE" }
+            Write-Host "Pushed clean non-workflow source commit: $(git rev-parse HEAD)"
+          } catch {
+            $msg = ($_.ToString() -replace '\s+', ' ')
+            for ($i = 0; $i -lt [Math]::Min(6, [Math]::Ceiling($msg.Length / 125)); $i++) {
+              $chunk = $msg.Substring($i * 125, [Math]::Min(125, $msg.Length - $i * 125))
+              try {
+                $headers = @{ Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'; 'User-Agent' = 'CageUGC-Clean-Apply' }
+                $body = @{ state = 'failure'; context = "apply-diag/$($i + 1)"; description = $chunk } | ConvertTo-Json -Compress
+                $null = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/statuses/$env:GITHUB_SHA" -Headers $headers -Body $body -ContentType 'application/json' -TimeoutSec 15
+              } catch {}
+            }
+            throw
+          }
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Configure Windows SDK metadata and en-US OCR capability
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            . (Join-Path $env:GITHUB_WORKSPACE 'tools\Cage-BuildEnv.ps1')
+            $ver = Initialize-CageOcrSdk
+            Write-Host "Using Windows SDK UnionMetadata version: $ver"
+            "CageOcrSdkVersion=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            try {
+              $cap = Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Language.OCR~~~en-US*' } | Select-Object -First 1
+              if ($cap -and $cap.State -ne 'Installed') {
+                Add-WindowsCapability -Online -Name $cap.Name -ErrorAction Stop | Out-Null
+              }
+            } catch {
+              Write-Warning "OCR capability check/install note: $($_.Exception.Message)"
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-ocr.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-ocr' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify public source tree hygiene and MITNC license
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-PublicTree.ps1') -RepoRoot $env:GITHUB_WORKSPACE -TrackedOnly
+            if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene failed' }
+            $lic = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'LICENSE') -Raw -Encoding UTF8
+            if ($lic -notmatch 'MIT \+ NO CLAUDE License' -or $lic -notmatch 'Copyright \(c\) 2026 Evefliver') {
+              throw 'LICENSE must be MITNC-1.0 with copyright Evefliver'
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-hygiene.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-hygiene' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build native capture library from source
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            if ($env:CageQxUsePrebuilt -eq 'true') { throw 'CageQxUsePrebuilt must not be true' }
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Native.ps1') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Native build failed with exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-native.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-native' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Run offline regression tests
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Continue'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $out = & dotnet run --project tests/CageUGC.Tests.csproj -c Release 2>&1
+            $exitCode = $LASTEXITCODE
+            $out | ForEach-Object { Write-Host ([string]$_) }
+            if ($exitCode -ne 0) { throw "Regression failed with exit code $exitCode" }
+            $text = ($out | ForEach-Object { [string]$_ }) -join "`n"
+            $matches = [regex]::Matches($text, '(?ms)^\{\s*\r?\n.*?^\}\s*$')
+            if ($matches.Count -eq 0) { throw 'JSON summary block missing' }
+            $json = $matches[$matches.Count - 1].Value | ConvertFrom-Json
+            if ($json.count -lt 70) { throw "Unexpected check count $($json.count)" }
+            if ($json.ocrExit -eq 0 -and ($json.count -ne 71 -or -not ($json.checks -contains 'Windows OCR fixture'))) {
+              throw 'OCR exit 0 but fixture check missing'
+            }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-regression.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-regression' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Build clean release archive from isolated staging
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
+            if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 failed with exit code $LASTEXITCODE" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-package.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-package' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
+
+      - name: Verify release zip and run offline MCP smoke
+        shell: pwsh
+        run: |
+          $wrapperBody = @'
+            $ErrorActionPreference = 'Stop'
+            $PSNativeCommandUseErrorActionPreference = $false
+            $zip = Join-Path $env:GITHUB_WORKSPACE 'artifacts\release\CageUGC-0.8.0-win-x64.zip'
+            if (-not (Test-Path $zip)) { throw "Release zip missing: $zip" }
+            $dest = Join-Path $env:RUNNER_TEMP ('cage-pre-verify-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+            $pkg = Join-Path $dest 'CageUGC-0.8.0-win-x64'
+            $exe = Join-Path $pkg 'CageUGC.exe'
+            if (-not (Test-Path $exe)) { throw 'CageUGC.exe missing after extraction' }
+            if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
+            if (Test-Path (Join-Path $pkg 'settings.json')) { throw 'settings.json leaked into zip' }
+            if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing usage notice' }
+            $expectedNativeHash = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\obj\QxWindowCapture.dll') -Algorithm SHA256).Hash
+            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
+            if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged native DLL hash mismatch' }
+            $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
+            Write-Host "Packaged exe ProductVersion: $ver"
+            if (-not $ver.StartsWith('0.8.0')) { throw "Unexpected ProductVersion $ver" }
+            $mcpOut = & node (Join-Path $env:GITHUB_WORKSPACE 'tests\mcp-smoke.cjs') $exe --offline 2>&1
+            $mcpExit = $LASTEXITCODE
+            $mcpOut | ForEach-Object { Write-Host ([string]$_) }
+            if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
+            $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
+            if ($mcpJson.count -ne 6) { throw "Expected 6 offline MCP checks, got $($mcpJson.count)" }
+          '@
+          $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-pre-verify.ps1')
+          [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))
+          & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Invoke-WithFailureDiag.ps1') -Label 'pre-verify' -ScriptFile $tmpScript
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Host 'Wrapped step completed successfully.'
