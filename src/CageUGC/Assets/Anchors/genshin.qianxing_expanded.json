@@ -1,0 +1,12 @@
+{
+  "name": "genshin.qianxing_expanded",
+  "file": "genshin.qianxing_expanded.png",
+  "windowTitle": "原神",
+  "x": 0.3112324492979719,
+  "y": 0.8936170212765957,
+  "w": 0.0655226209048362,
+  "h": 0.0797872340425532,
+  "threshold": 0.95,
+  "priority": 3,
+  "createdAt": "2026-12-23"
+}

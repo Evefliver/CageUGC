@@ -1,0 +1,31 @@
+{
+ "name": "yx.ach_edit_open",
+ "title": "原神编辑器：打开默认成就编辑框",
+ "description": "外部系统管理（成就页）→ 点第二个成就「默认成就」的编辑铅笔 → yx.ach_dialog。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "click",
+   "point": [
+    0.75429,
+    0.63697
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1600
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.ach_dialog"
+   ],
+   "timeoutMs": 6000
+  }
+ ]
+}

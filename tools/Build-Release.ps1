@@ -1,0 +1,140 @@
+# Build a clean, self-contained CageUGC Windows x64 release archive.
+# Compiles QxWindowCapture.dll from source by default; never packages an existing dirty Data directory.
+# ASCII-only script for compatibility with Windows PowerShell 5.1 and pwsh 7.
+[CmdletBinding()]
+param(
+    [string]$OutputRoot = '',
+    [string]$Configuration = 'Release',
+    [switch]$AllowPrebuiltNative
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$repoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'Cage-BuildEnv.ps1')
+
+if (-not $OutputRoot) { $OutputRoot = Join-Path $repoRoot 'artifacts\release' }
+$OutputRoot = [IO.Path]::GetFullPath($OutputRoot)
+New-Item -ItemType Directory -Force -Path $OutputRoot | Out-Null
+
+$csproj = Join-Path $repoRoot 'src\CageUGC\CageUGC.csproj'
+[xml]$projXml = Get-Content -LiteralPath $csproj -Raw -Encoding UTF8
+$versionNode = $projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1
+if ($null -eq $versionNode -or -not $versionNode.Version) { throw 'Cannot read <Version> from CageUGC.csproj' }
+$version = ([string]$versionNode.Version).Trim()
+$packageName = "CageUGC-$version-win-x64"
+
+$ocrSdk = Initialize-CageOcrSdk
+Write-Host "Using Windows SDK metadata version for OCR helper: $ocrSdk"
+
+$stagingParent = Join-Path $repoRoot 'artifacts\staging'
+$stageDir = Join-Path $stagingParent $packageName
+if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+
+$publishArgs = @(
+    'publish', $csproj,
+    '-c', $Configuration,
+    '-r', 'win-x64',
+    '--self-contained', 'true',
+    '-o', $stageDir,
+    "-p:CageOcrSdkVersion=$ocrSdk"
+)
+if ($AllowPrebuiltNative) { $publishArgs += '-p:CageQxUsePrebuilt=true' }
+Write-Host ('Running: dotnet ' + ($publishArgs -join ' '))
+& dotnet @publishArgs
+if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
+
+Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
+Copy-Item (Join-Path $repoRoot 'docs\DESKTOP-0.8.0.md') -Destination (Join-Path $stageDir 'README.md') -Force
+$stageTools = Join-Path $stageDir 'tools'
+New-Item -ItemType Directory -Force -Path $stageTools | Out-Null
+Copy-Item (Join-Path $repoRoot 'tools\mcp-scripts\basic-ops.cjs') -Destination $stageTools -Force
+Copy-Item (Join-Path $repoRoot 'tools\mcp-scripts\mcp-client.cjs') -Destination $stageTools -Force
+Copy-Item (Join-Path $repoRoot 'licenses') -Destination (Join-Path $stageDir 'licenses') -Recurse -Force
+Copy-Item (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
+Copy-Item (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stageDir 'THIRD-PARTY-NOTICES.md') -Force
+
+# Privacy / hygiene gates on staged tree before archiving
+$forbiddenDirs = @(Get-ChildItem -LiteralPath $stageDir -Directory -Recurse -Force | Where-Object { $_.Name -ieq 'Data' })
+if ($forbiddenDirs.Count -gt 0) { throw "Refusing to package runtime Data directories: $($forbiddenDirs.FullName -join ', ')" }
+$forbiddenFiles = @(Get-ChildItem -LiteralPath $stageDir -File -Recurse -Force | Where-Object {
+    $_.Name -match '^(?i)settings\.json' -or $_.Name -match '^(?i)CageUGC-.*-MCP\.json$' -or $_.Extension -match '^(?i)\.pcap'
+})
+if ($forbiddenFiles.Count -gt 0) { throw "Refusing to package local settings or capture files: $($forbiddenFiles.FullName -join ', ')" }
+
+$required = @(
+    'CageUGC.exe', 'CageUGC.Ocr.exe', 'QxWindowCapture.dll', 'Workflows.json',
+    'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
+    'CageUGC-Start.cmd', 'CageUGC-Workspace.cmd',
+    'tools\basic-ops.cjs', 'tools\mcp-client.cjs',
+    'licenses\GPL-3.0.txt', 'licenses\DOTNET-LICENSE.txt', 'licenses\DOTNET-ThirdPartyNotices.txt'
+)
+foreach ($rel in $required) {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageDir $rel))) { throw "Required packaged file missing: $rel" }
+}
+
+$exeInfo = (Get-Item -LiteralPath (Join-Path $stageDir 'CageUGC.exe')).VersionInfo
+$productVersion = [string]$exeInfo.ProductVersion
+if (-not $productVersion.StartsWith($version, [StringComparison]::Ordinal)) {
+    throw "Packaged ProductVersion '$productVersion' does not start with '$version'"
+}
+
+if (-not $AllowPrebuiltNative) {
+    $objNative = Join-Path $repoRoot 'src\CageUGC\obj\QxWindowCapture.dll'
+    $pkgNative = Join-Path $stageDir 'QxWindowCapture.dll'
+    if (-not (Test-Path -LiteralPath $objNative)) { throw "Native build output missing: $objNative" }
+    if ((Get-FileHash $objNative -Algorithm SHA256).Hash -ne (Get-FileHash $pkgNative -Algorithm SHA256).Hash) {
+        throw 'Packaged QxWindowCapture.dll does not match the native DLL built from source'
+    }
+}
+
+# Run shared privacy and secret regex checks over staged text files
+& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Test-PublicTree.ps1') -RepoRoot $repoRoot -TargetPath $stageDir
+if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene check failed on staged release directory' }
+
+$zipPath = Join-Path $OutputRoot ($packageName + '.zip')
+$shaPath = $zipPath + '.sha256'
+if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+if (Test-Path -LiteralPath $shaPath) { Remove-Item -LiteralPath $shaPath -Force }
+
+Compress-Archive -LiteralPath $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
+
+$zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+    $entries = @($zip.Entries)
+    $diskFiles = @(Get-ChildItem -LiteralPath $stageDir -File -Recurse -Force)
+    $fileEntries = @($entries | Where-Object { -not $_.FullName.EndsWith('/') -and -not $_.FullName.EndsWith('\') })
+    if ($fileEntries.Count -ne $diskFiles.Count) {
+        throw "Zip file entry count ($($fileEntries.Count)) differs from staged file count ($($diskFiles.Count))"
+    }
+    foreach ($entry in $entries) {
+        $name = $entry.FullName.Replace('\', '/')
+        if (-not $name.StartsWith($packageName + '/', [StringComparison]::Ordinal)) {
+            throw "Unexpected zip root prefix for entry: $name"
+        }
+        if ($name -match '(?i)(^|/)Data(/|$)' -or $name -match '(?i)(^|/)settings\.json' -or $name -match '(?i)\.pcap') {
+            throw "Forbidden runtime path inside zip archive: $name"
+        }
+    }
+} finally {
+    $zip.Dispose()
+}
+
+$hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+$shaContent = "$hash  $packageName.zip`n"
+[IO.File]::WriteAllText($shaPath, $shaContent, [Text.UTF8Encoding]::new($false))
+
+# Clean staging directory after verified archive is produced; OutputRoot retains zip and sha256.
+Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+
+$summary = [ordered]@{
+    version = $version
+    productVersion = $productVersion
+    package = $zipPath
+    sha256 = $hash
+    files = @($fileEntries).Count
+} | ConvertTo-Json -Compress
+Write-Host $summary

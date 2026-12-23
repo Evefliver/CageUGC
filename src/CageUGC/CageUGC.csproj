@@ -1,0 +1,57 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets\CageUGC.ico</ApplicationIcon>
+    <Version>0.8.0</Version>
+    <FileVersion>0.8.0.1223</FileVersion>
+    <InformationalVersion>0.8.0+20261223.1</InformationalVersion>
+    <Authors>Evefliver</Authors>
+    <Copyright>Copyright (c) 2026 Evefliver</Copyright>
+    <Description>CageUGC — Windows x64 子会话分身桌面与 UGC 自动化工作台</Description>
+    <RepositoryUrl>https://github.com/Evefliver/CageUGC</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <IsPackable>false</IsPackable>
+    <RestoreIgnoreFailedSources>true</RestoreIgnoreFailedSources>
+    <NuGetAudit>false</NuGetAudit>
+    <CageQxUsePrebuilt Condition="'$(CageQxUsePrebuilt)' == ''">false</CageQxUsePrebuilt>
+    <CageQxOutput Condition="'$(CageQxOutput)' == ''">$(MSBuildProjectDirectory)\obj\QxWindowCapture.dll</CageQxOutput>
+    <CageOcrSdkVersion Condition="'$(CageOcrSdkVersion)' == ''">10.0.26100.0</CageOcrSdkVersion>
+    <CageOcrSdkMetadata Condition="'$(CageOcrSdkMetadata)' == ''">$(MSBuildProgramFiles32)\Windows Kits\10\UnionMetadata\$(CageOcrSdkVersion)\Windows.winmd</CageOcrSdkMetadata>
+    <CageOcrFramework>$(SystemRoot)\Microsoft.NET\Framework64\v4.0.30319</CageOcrFramework>
+    <CageOcrGac>$(SystemRoot)\Microsoft.NET\assembly\GAC_MSIL</CageOcrGac>
+    <CageOcrOutput>$(BaseIntermediateOutputPath)CageUGC.Ocr.exe</CageOcrOutput>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="CageUGC.Tests"/>
+    <Resource Include="Assets\CageUGC.png"/>
+    <Resource Include="Assets\USAGE-NOTICE.md"/>
+    <Content Include="Assets\USAGE-NOTICE.md" Link="使用声明.md" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="$(CageOcrOutput)" Link="CageUGC.Ocr.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="$(CageQxOutput)" Link="QxWindowCapture.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(CageQxUsePrebuilt)' != 'true'"/>
+    <Content Include="Assets\QxWindowCapture.dll" Link="QxWindowCapture.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Condition="'$(CageQxUsePrebuilt)' == 'true'"/>
+    <Content Include="Assets\Workflows.json" Link="Workflows.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="Assets\Anchors\*.*" Link="Anchors\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <Content Include="Assets\ResearchScripts\*.py" Link="ResearchScripts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+  </ItemGroup>
+  <Target Name="BuildCageOcr" BeforeTargets="GetCopyToOutputDirectoryItems;ComputeFilesToPublish;CopyFilesToOutputDirectory"
+          Inputs="$(MSBuildProjectDirectory)\..\OcrHelper\Program.cs;$(CageOcrSdkMetadata);$(MSBuildProjectFullPath)"
+          Outputs="$(CageOcrOutput)">
+    <Error Condition="!Exists('$(CageOcrSdkMetadata)')" Text="Windows SDK metadata not found. Set CageOcrSdkVersion or CageOcrSdkMetadata to an installed Windows SDK."/>
+    <MakeDir Directories="$(BaseIntermediateOutputPath)"/>
+    <Exec Command="dotnet &quot;$(MSBuildToolsPath)\Roslyn\bincore\csc.dll&quot; /nologo /noconfig /nostdlib /target:exe /platform:x64 /optimize+ /out:&quot;$(CageOcrOutput)&quot; /r:&quot;$(CageOcrFramework)\mscorlib.dll&quot; /r:&quot;$(CageOcrFramework)\System.dll&quot; /r:&quot;$(CageOcrFramework)\System.Core.dll&quot; /r:&quot;$(CageOcrFramework)\System.Web.Extensions.dll&quot; /r:&quot;$(CageOcrGac)\System.Runtime\v4.0_4.0.0.0__b03f5f7f11d50a3a\System.Runtime.dll&quot; /r:&quot;$(CageOcrGac)\System.Runtime.WindowsRuntime\v4.0_4.0.0.0__b77a5c561934e089\System.Runtime.WindowsRuntime.dll&quot; /r:&quot;$(CageOcrSdkMetadata)&quot; &quot;$(MSBuildProjectDirectory)\..\OcrHelper\Program.cs&quot;"/>
+  </Target>
+  <Target Name="BuildCageQx" BeforeTargets="GetCopyToOutputDirectoryItems;ComputeFilesToPublish;CopyFilesToOutputDirectory"
+          Inputs="$(MSBuildProjectDirectory)\..\QxWindowCapture\WindowCapture.cpp;$(MSBuildProjectDirectory)\..\..\tools\Build-Native.ps1"
+          Outputs="$(CageQxOutput)"
+          Condition="'$(CageQxUsePrebuilt)' != 'true'">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\tools\Build-Native.ps1&quot; -Configuration &quot;$(Configuration)&quot; -Output &quot;$(CageQxOutput)&quot;"/>
+  </Target>
+</Project>

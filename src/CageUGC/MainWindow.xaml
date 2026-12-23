@@ -1,0 +1,244 @@
+<Window x:Class="CageUGC.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="CageUGC" Width="1160" Height="730" MinWidth="740" MinHeight="475"
+        WindowStartupLocation="CenterScreen" Style="{StaticResource WindowChrome}">
+    <Window.Resources>
+        <Style x:Key="NavGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Width" Value="27"/>
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+        </Style>
+        <Style x:Key="TileGlyph" TargetType="TextBlock" BasedOn="{StaticResource Icon}">
+            <Setter Property="Width" Value="39"/>
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+            <Setter Property="FontSize" Value="19"/>
+        </Style>
+    </Window.Resources>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="RailColumn" Width="190"/><ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <Border x:Name="RailPanel" Background="{DynamicResource Rail}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+            <DockPanel Margin="12,16,12,12">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,0,0,19">
+                        <Image Width="41" Height="41" Source="{StaticResource CageIcon}" Margin="-2,0,8,0"
+                               RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="CageUGC" FontSize="18" FontWeight="SemiBold"/>
+                            <TextBlock x:Name="VersionText" FontSize="10" Foreground="{DynamicResource Muted}"/>
+                        </StackPanel>
+                    </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,5,0,0">
+                    <Button x:Name="PauseAiButton" Style="{StaticResource Nav}" Click="ToggleAiPause"
+                            AutomationProperties.Name="暂停或恢复 AI" ToolTip="立即中断正在执行的分身自动操作">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE769;" Style="{StaticResource NavGlyph}"/>
+                            <TextBlock x:Name="PauseAiLabel" Text="暂停 AI"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NoticeNavButton" Style="{StaticResource Nav}" Click="OpenUsageNotice" AutomationProperties.Name="使用声明">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE946;" Style="{StaticResource NavGlyph}"/>
+                            <TextBlock Text="使用声明"/>
+                        </StackPanel>
+                    </Button>
+                    <Border Background="{DynamicResource RailStateBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                            Padding="9,7" CornerRadius="8" Margin="3,5,3,0">
+                        <DockPanel>
+                            <Ellipse DockPanel.Dock="Left" x:Name="RailStateDot" Width="7" Height="7" Fill="{DynamicResource RailStateDot}"
+                                     Margin="0,0,7,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="RailStateText" Text="等待连接" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <StackPanel>
+                    <Button x:Name="HomeNavButton" Style="{StaticResource NavCurrent}" Click="FocusHome" AutomationProperties.Name="工作台">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F4;" Style="{StaticResource NavGlyph}"/><TextBlock x:Name="HomeLabel" Text="主桌面"/></StackPanel>
+                    </Button>
+                    <Button x:Name="ExchangeNavButton" Style="{StaticResource Nav}" Click="OpenExchange" AutomationProperties.Name="文件传输">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8AB;" Style="{StaticResource NavGlyph}"/><TextBlock Text="文件传输"/></StackPanel>
+                    </Button>
+                    <Button x:Name="NetworkNavButton" Style="{StaticResource Nav}" Click="OpenNetwork" AutomationProperties.Name="网络与抓包">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" Style="{StaticResource NavGlyph}"/><TextBlock Text="网络与抓包"/></StackPanel>
+                    </Button>
+                    <Button x:Name="RuntimesNavButton" Style="{StaticResource Nav}" Click="OpenRuntimes" AutomationProperties.Name="运行库">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7FC;" Style="{StaticResource NavGlyph}"/><TextBlock Text="运行库"/></StackPanel>
+                    </Button>
+                    <Button x:Name="LogsNavButton" Style="{StaticResource Nav}" Click="ViewLogs" AutomationProperties.Name="活动日志">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9F9;" Style="{StaticResource NavGlyph}"/><TextBlock Text="活动日志"/></StackPanel>
+                    </Button>
+                    <Button x:Name="CollaborationNavButton" Style="{StaticResource Nav}" Click="OpenCollaboration" AutomationProperties.Name="多 AI 协作">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE716;" Style="{StaticResource NavGlyph}"/><TextBlock Text="多 AI 协作"/></StackPanel>
+                    </Button>
+                    <Button x:Name="SharedNavButton" Style="{StaticResource Nav}" Click="OpenSharedWorkspace" AutomationProperties.Name="共享工作区">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B7;" Style="{StaticResource NavGlyph}"/><TextBlock Text="共享工作区"/></StackPanel>
+                    </Button>
+                    <Border x:Name="NavSeparator" Height="1" Margin="7,8,7,6" Background="{DynamicResource Line}"/>
+                    <Button x:Name="SettingsNavButton" Style="{StaticResource Nav}" Click="OpenSettings" AutomationProperties.Name="设置">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE713;" Style="{StaticResource NavGlyph}"/><TextBlock Text="设置"/></StackPanel>
+                    </Button>
+                    <Button x:Name="DiagnoseNavButton" Style="{StaticResource Nav}" Click="Diagnose" AutomationProperties.Name="诊断与修复">
+                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE90F;" Style="{StaticResource NavGlyph}"/><TextBlock Text="诊断与修复"/></StackPanel>
+                    </Button>
+                </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <Grid Grid.Column="1" Margin="16,12,16,8">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel x:Name="MainHeader" LastChildFill="True" Margin="0,0,0,9">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="FocusPauseButton" Content="暂停 AI" Click="ToggleAiPause" Visibility="Collapsed"
+                        MinHeight="30" Padding="9,4" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <Button x:Name="FocusPreviewButton" Content="专注预览" Click="ToggleFocusPreview" MinHeight="30" Padding="9,4"
+                        Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="隐藏导航栏，扩大分身画面"/>
+                <Button x:Name="McpButton" Click="CopyMcp" VerticalAlignment="Center" MinHeight="30" Padding="9,4" ToolTip="复制当前安装的 MCP 连接配置"
+                        AutomationProperties.Name="复制 MCP 配置">
+                    <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" Margin="0,0,7,0"/><TextBlock Text="复制 MCP 配置"/></StackPanel>
+                </Button>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock x:Name="ModeTitle" Text="主桌面" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ModeHelp" Text="在这里连接分身、传输文件和管理 MCP。" Style="{StaticResource Secondary}" Visibility="Collapsed"/>
+                </StackPanel>
+            </DockPanel>
+
+            <Border x:Name="ViewerControls" Grid.Row="1" Style="{StaticResource PaddedCard}" Padding="6,4,3,4" Margin="0,0,0,8" CornerRadius="9">
+                <WrapPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,1,7,1">
+                        <Button x:Name="ConnectButton" Content="连接本机分身" Style="{StaticResource ToolbarConnect}" Click="Connect"
+                                ToolTip="连接本机 Windows 子会话中的分身桌面"/>
+                        <Button x:Name="OpenWorkspaceButton" Content="打开工作台" Style="{StaticResource ToolbarWorkspace}" Click="OpenWorkspace" IsEnabled="False"
+                                ToolTip="在分身内打开 CageUGC 工作台"/>
+                        <Button x:Name="MigrationButton" Content="迁入已有分身" Style="{StaticResource ToolbarMigrate}" Click="MigrateExisting"
+                                ToolTip="已有画面连接时，仅在该会话中启动 CageUGC 工作台"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,1,7,1">
+                        <Button x:Name="FitWindowButton" Content="整理窗口" Style="{StaticResource ToolbarFit}" Click="FitRemoteWindow" IsEnabled="False"
+                                ToolTip="把分身前台窗口移到工作区内，保留桌面分辨率"/>
+                        <Button x:Name="SwitchWindowButton" Content="切换窗口" Style="{StaticResource ToolbarSwitchWindow}" Click="ShowWindowSwitcher"
+                                IsEnabled="False" ToolTip="选择分身窗口，或向分身发送 Alt+Tab"/>
+                        <CheckBox x:Name="ControlMode" Style="{StaticResource ToolbarToggleControl}" Content="手动控制" Checked="ApplyMode" Unchecked="ApplyMode"
+                                  IsEnabled="False" VerticalAlignment="Center"
+                                  ToolTip="允许操作当前预览中的键盘和鼠标"/>
+                        <CheckBox x:Name="RelativeMouse" Style="{StaticResource ToolbarTogglePointer}" Content="相对鼠标" Checked="ApplyMode" Unchecked="ApplyMode"
+                                  IsEnabled="False" VerticalAlignment="Center"
+                                  ToolTip="把预览中的相对位移交给远程桌面处理"/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,1,0,1">
+                        <Button x:Name="DetachButton" Content="断开画面" Style="{StaticResource ToolbarDetach}" Click="Detach" IsEnabled="False"
+                                ToolTip="只断开预览画面，分身桌面继续在后台运行"/>
+                        <Button x:Name="LogoffButton" Content="注销分身" Style="{StaticResource ToolbarLogoff}" Click="LogoffSession" IsEnabled="False"
+                                ToolTip="注销当前分身桌面并结束其中运行的应用；4 秒内再次点击确认"/>
+                    </StackPanel>
+                </WrapPanel>
+            </Border>
+
+            <Grid Grid.Row="2">
+                <Border x:Name="PreviewCard" Background="{DynamicResource PreviewBg}" BorderBrush="{DynamicResource PreviewBorder}" BorderThickness="1" CornerRadius="12">
+                    <Grid>
+                        <Grid x:Name="PreviewDock" ClipToBounds="True" Margin="3" SizeChanged="PreviewSizeChanged"/>
+                        <Border x:Name="EmptyView" Background="{DynamicResource Surface}" CornerRadius="11">
+                        <StackPanel Margin="26" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430">
+                            <Border Width="58" Height="58" Background="{DynamicResource Tint}" CornerRadius="16" HorizontalAlignment="Center">
+                                <TextBlock Text="&#xE7F4;" Style="{StaticResource Icon}" FontSize="27" Foreground="{DynamicResource Accent}"
+                                           HorizontalAlignment="Center"/>
+                            </Border>
+                            <TextBlock x:Name="EmptyTitle" Text="分身桌面未连接" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
+                                       Margin="0,16,0,7" TextAlignment="Center"/>
+                            <TextBlock x:Name="EmptyHelp" Text="连接本机分身后，实时桌面会显示在这里。"
+                                       Foreground="{DynamicResource Muted}" TextWrapping="Wrap" TextAlignment="Center"/>
+                        </StackPanel>
+                        </Border>
+                    </Grid>
+                </Border>
+                <ScrollViewer x:Name="Workbench" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Grid x:Name="WorkspaceControls" SizeChanged="ArrangeWorkbench">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="0"/></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Border x:Name="WorkerNotice" Grid.ColumnSpan="2" Style="{StaticResource PaddedCard}" Background="{DynamicResource Tint}"
+                                Padding="14,10" Margin="0,0,0,11" Visibility="Collapsed">
+                            <TextBlock x:Name="WorkerNoticeText" TextWrapping="Wrap" Foreground="{DynamicResource Ink}"
+                                       Text="分身工作台只保留运行操作。外观、应用与项目、网络等配置请回到主桌面 CageUGC 调整，设置会自动同步。"/>
+                        </Border>
+                        <Border x:Name="AppCard" Grid.Row="1" Style="{StaticResource PaddedCard}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <TextBlock Text="应用" Style="{StaticResource SectionTitle}" Margin="0,0,0,12"/>
+                                <UniformGrid Columns="3">
+                                    <Button Tag="game" Style="{StaticResource AppTile}" Click="Launch" AutomationProperties.Name="原神和千星奇域">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="&#xE7FC;" Style="{StaticResource TileGlyph}"/>
+                                            <StackPanel><TextBlock Text="原神" FontWeight="SemiBold"/><TextBlock Text="千星奇域" Style="{StaticResource Secondary}" FontSize="11"/></StackPanel>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Tag="browser" Style="{StaticResource AppTile}" Click="Launch" AutomationProperties.Name="分身浏览器">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE774;" Style="{StaticResource TileGlyph}"/><TextBlock Text="浏览器" VerticalAlignment="Center" FontWeight="SemiBold"/></StackPanel>
+                                    </Button>
+                                    <Button Tag="files" Style="{StaticResource AppTile}" Click="Launch" AutomationProperties.Name="文件资源管理器">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8B7;" Style="{StaticResource TileGlyph}"/><TextBlock Text="资源管理器" VerticalAlignment="Center" FontWeight="SemiBold"/></StackPanel>
+                                    </Button>
+                                    <Button Tag="resources" Style="{StaticResource AppTile}" Click="Launch" AutomationProperties.Name="任务管理器">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE9D9;" Style="{StaticResource TileGlyph}"/><TextBlock Text="任务管理器" VerticalAlignment="Center" FontWeight="SemiBold"/></StackPanel>
+                                    </Button>
+                                    <Button Tag="notepad" Style="{StaticResource AppTile}" Click="Launch" AutomationProperties.Name="记事本">
+                                        <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE70F;" Style="{StaticResource TileGlyph}"/><TextBlock Text="记事本" VerticalAlignment="Center" FontWeight="SemiBold"/></StackPanel>
+                                    </Button>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="ProjectCard" Grid.Row="2" Style="{StaticResource PaddedCard}" Margin="0,0,0,11">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,8">
+                                    <Button x:Name="ManageProjectsButton" DockPanel.Dock="Right" Content="管理启动项" Style="{StaticResource Quiet}" Click="OpenSettings" MinHeight="32" Padding="9,4"/>
+                                    <TextBlock Text="项目" Style="{StaticResource SectionTitle}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <WrapPanel x:Name="ProjectApps"/>
+                                <TextBlock x:Name="ProjectHint" Text="添加程序或文件夹后，可从这里启动项目。" Style="{StaticResource Secondary}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border x:Name="VisionCard" Grid.Row="3" Style="{StaticResource PaddedCard}" VerticalAlignment="Top">
+                            <StackPanel>
+                                <TextBlock Text="视觉与输入" Style="{StaticResource SectionTitle}" Margin="0,0,0,11"/>
+                                <WrapPanel Margin="0,0,0,3">
+                                    <Button x:Name="ScreenshotButton" Content="延时截图" Click="Screenshot" Margin="0,0,7,7" ToolTip="3 秒后截取分身画面"/>
+                                    <Button x:Name="OcrButton" Content="识别文字" Click="Ocr" Margin="0,0,7,7" ToolTip="3 秒后开始识别分身画面"/>
+                                    <Button Content="打开截图目录" Click="OpenCaptures" Style="{StaticResource Quiet}" Margin="0,0,0,7"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="VisionOutput" Style="{StaticResource Secondary}" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="McpInput" Style="{StaticResource Switch}" Content="允许 AI 向分身前台窗口发送键鼠"
+                                          Checked="SetMcpInput" Unchecked="SetMcpInput"/>
+                            </StackPanel>
+                        </Border>
+                    </Grid>
+                </ScrollViewer>
+                <Border x:Name="PageHost" Visibility="Collapsed" Background="{DynamicResource Canvas}"
+                        Padding="0,0,0,4">
+                    <DockPanel>
+                        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" MinHeight="39">
+                            <Button x:Name="PageBackButton" DockPanel.Dock="Left" Content="← 返回" Click="ClosePage"
+                                    Style="{StaticResource Quiet}" Padding="10,5" Margin="0,0,12,0" AutomationProperties.Name="返回"/>
+                            <TextBlock x:Name="PageTitleText" Text="设置" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <ContentControl x:Name="PageContent" Focusable="False"/>
+                    </DockPanel>
+                </Border>
+            </Grid>
+
+            <DockPanel Grid.Row="3" Margin="2,5,1,0" MinHeight="18">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="10,0,0,0">
+                    <TextBlock Text="CPU " FontSize="11" Foreground="{DynamicResource Muted}"/>
+                    <TextBlock x:Name="CpuMetric" Text="—" FontSize="11" Margin="0,0,10,0"/>
+                    <TextBlock Text="内存 " FontSize="11" Foreground="{DynamicResource Muted}"/>
+                    <TextBlock x:Name="RamMetric" Text="—" FontSize="11" Margin="0,0,10,0"/>
+                    <TextBlock x:Name="LoadMetric" Text="待连接" Foreground="{DynamicResource Muted}" FontSize="11"/>
+                </StackPanel>
+                <TextBlock x:Name="Status" FontSize="11" TextTrimming="CharacterEllipsis"
+                           Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </Grid>
+    </Grid>
+</Window>

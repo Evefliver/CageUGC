@@ -1,0 +1,35 @@
+{
+ "name": "yx.drawer_open",
+ "title": "原神编辑器：打开系统菜单（抽屉）",
+ "description": "从编辑器主界面点击左上抽屉图标，等待 yx.drawer 锚点。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "sleep",
+   "ms": 300
+  },
+  {
+   "action": "click",
+   "point": [
+    0.01248,
+    0.05585
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1000
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.drawer"
+   ],
+   "timeoutMs": 6000
+  }
+ ]
+}

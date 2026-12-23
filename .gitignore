@@ -1,0 +1,44 @@
+# Build output and IDE state
+**/bin/
+**/obj/
+artifacts/
+out/
+TestResults/
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Packaging and temporary workspaces
+release/
+.tmp/
+.bootstrap/
+*.tmp
+
+# Runtime data, local settings and machine-specific evidence (at any nesting level)
+**/Data/
+settings.json
+settings.json.*
+CageUGC-MCP.json
+CageUGC-*-MCP.json
+**/evidence/
+*.pcap
+*.pcapng
+*.pcap.zip
+*.pcapng.zip
+
+# Legacy local prebuilt native binary; normal builds compile src/QxWindowCapture from source
+src/CageUGC/Assets/QxWindowCapture.dll
+
+# Local tool/agent state
+.claude/
+.codex/
+.doubao/
+.workbuddy/
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store

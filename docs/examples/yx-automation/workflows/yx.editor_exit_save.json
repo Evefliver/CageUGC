@@ -1,0 +1,72 @@
+{
+ "name": "yx.editor_exit_save",
+ "title": "原神编辑器：保存并退出到游戏世界",
+ "description": "编辑器主界面 → 抽屉 → 左下出口图标 → 若有保存提示点保存 → 等 yx.world。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "sleep",
+   "ms": 300
+  },
+  {
+   "action": "click",
+   "point": [
+    0.01248,
+    0.05585
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1000
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.drawer"
+   ],
+   "timeoutMs": 6000
+  },
+  {
+   "action": "click",
+   "point": [
+    0.0195,
+    0.96676
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1800
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.save_prompt",
+    "yx.world"
+   ],
+   "timeoutMs": 10000
+  },
+  {
+   "action": "click",
+   "point": [
+    0.5624,
+    0.57846
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1200
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.world"
+   ],
+   "timeoutMs": 30000
+  }
+ ]
+}

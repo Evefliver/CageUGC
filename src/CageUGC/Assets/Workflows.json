@@ -1,0 +1,91 @@
+[
+  {
+    "name": "miliastra.focus",
+    "title": "离线编辑器：聚焦窗口",
+    "description": "把 BetterUGC 离线编辑器主窗口切到前台。",
+    "window": {
+      "process": "BetterUGC"
+    },
+    "steps": [
+      {
+        "action": "focus"
+      }
+    ]
+  },
+  {
+    "name": "miliastra.classic_archives",
+    "title": "离线编辑器：切到经典模式存档",
+    "description": "从存档首页打开经典模式，并验证经典存档页。",
+    "window": {
+      "process": "BetterUGC"
+    },
+    "steps": [
+      {
+        "action": "focus"
+      },
+      {
+        "action": "assertPage",
+        "anchor": "miliastra.archive_home"
+      },
+      {
+        "action": "click",
+        "point": [
+          0.319,
+          0.351
+        ]
+      },
+      {
+        "action": "waitPage",
+        "anchor": "miliastra.classic_archives",
+        "timeoutMs": 8500
+      }
+    ]
+  },
+  {
+    "name": "miliastra.sandbox",
+    "title": "离线编辑器：切到千星沙箱窗口",
+    "description": "切到离线编辑器的 BetterUGC.Tools 千星沙箱窗口（需已打开存档）。",
+    "window": {
+      "process": "BetterUGC"
+    },
+    "steps": [
+      {
+        "action": "focusWindow",
+        "process": "BetterUGC.Tools",
+        "title": "千星沙箱"
+      }
+    ]
+  },
+  {
+    "name": "miliastra.resources",
+    "title": "离线编辑器：切到资源管理器窗口",
+    "description": "切到离线编辑器的 BetterUGC.Tools 资源管理器窗口。",
+    "window": {
+      "process": "BetterUGC"
+    },
+    "steps": [
+      {
+        "action": "focusWindow",
+        "process": "BetterUGC.Tools",
+        "title": "资源管理器"
+      }
+    ]
+  },
+  {
+    "name": "miliastra.main_editor",
+    "title": "离线编辑器：回到主编辑器窗口",
+    "description": "定位并聚焦已经打开的离线编辑器主界面。",
+    "window": {
+      "process": "BetterUGC"
+    },
+    "steps": [
+      {
+        "action": "assertPage",
+        "anchor": "miliastra.main_editor"
+      },
+      {
+        "action": "focus"
+      }
+    ]
+  }
+]

@@ -1,0 +1,35 @@
+{
+ "name": "yx.ext_tile_click",
+ "title": "原神编辑器：在抽屉内点外部系统管理",
+ "description": "抽屉已打开时，点击外部系统管理磁贴并等待 yx.ext_system。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "sleep",
+   "ms": 350
+  },
+  {
+   "action": "click",
+   "point": [
+    0.18175,
+    0.27394
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1800
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.ext_system"
+   ],
+   "timeoutMs": 10000
+  }
+ ]
+}

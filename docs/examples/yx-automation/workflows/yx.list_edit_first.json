@@ -1,0 +1,24 @@
+{
+ "name": "yx.list_edit_first",
+ "title": "原神：本地存档列表 → 点第一张存档的编辑",
+ "description": "仅点击编辑按钮并等 2 秒；随后用 cage_page_state 轮询 yx.editor（加载约 24 秒）。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "click",
+   "point": [
+    0.41186,
+    0.32447
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 2000
+  }
+ ]
+}

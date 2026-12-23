@@ -1,0 +1,57 @@
+{
+ "name": "yx.ext_open",
+ "title": "原神编辑器：打开外部系统管理",
+ "description": "编辑器主界面 → 抽屉 → 外部系统管理磁贴 → yx.ext_system。",
+ "window": {
+  "process": "YuanShen"
+ },
+ "steps": [
+  {
+   "action": "focus"
+  },
+  {
+   "action": "sleep",
+   "ms": 400
+  },
+  {
+   "action": "click",
+   "point": [
+    0.01248,
+    0.05585
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1100
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.drawer"
+   ],
+   "timeoutMs": 6000
+  },
+  {
+   "action": "sleep",
+   "ms": 450
+  },
+  {
+   "action": "click",
+   "point": [
+    0.18175,
+    0.27394
+   ]
+  },
+  {
+   "action": "sleep",
+   "ms": 1800
+  },
+  {
+   "action": "waitPage",
+   "anchors": [
+    "yx.ext_system"
+   ],
+   "timeoutMs": 10000
+  }
+ ]
+}

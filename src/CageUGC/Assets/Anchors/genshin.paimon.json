@@ -1,0 +1,12 @@
+{
+  "name": "genshin.paimon",
+  "file": "genshin.paimon.png",
+  "windowTitle": "原神",
+  "x": 0.00858034321372855,
+  "y": 0.05452127659574468,
+  "w": 0.035101404056162244,
+  "h": 0.0598404255319149,
+  "threshold": 0.94,
+  "priority": 1,
+  "createdAt": "2026-12-23"
+}
