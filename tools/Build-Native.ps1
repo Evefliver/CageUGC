@@ -45,7 +45,7 @@ $batchLines = @(
     'if errorlevel 1 exit /b %errorlevel%',
     ('echo [native] WindowsSdkDir=%WindowsSdkDir% WindowsSDKVersion=%WindowsSDKVersion%'),
     ('echo [native] Compiling WindowCapture.cpp...'),
-    ('cl.exe /nologo /std:c++20 /EHsc /O2 /MT /LD /DNDEBUG /Brepro /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" "' + $source + '" /Fo"' + $objFile + '" /Fe"' + $outFile + '" /link /NOLOGO /Brepro d3d11.lib dxgi.lib dwmapi.lib ole32.lib windowsapp.lib <nul'),
+    ('cl.exe /nologo /std:c++20 /EHsc /O2 /MT /LD /DNDEBUG /Brepro /I"%WindowsSdkDir%Include\%WindowsSDKVersion%cppwinrt" "' + $source + '" /Fo"' + $objFile + '" /Fe"' + $outFile + '" /link /NOLOGO /Brepro d3d11.lib dxgi.lib dwmapi.lib user32.lib ole32.lib windowsapp.lib <nul'),
     'if errorlevel 1 exit /b %errorlevel%',
     ('echo [native] Checking exports...'),
     ('dumpbin /exports "' + $outFile + '" > "' + $exportsFile + '" <nul'),
