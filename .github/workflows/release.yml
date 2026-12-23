@@ -91,7 +91,7 @@ jobs:
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
             if ($env:CageQxUsePrebuilt -eq 'true') { throw 'CageQxUsePrebuilt must not be true' }
-            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Native.ps1') -Configuration Release
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Native.ps1') -Configuration Release
             if ($LASTEXITCODE -ne 0) { throw "Native build script returned exit code $LASTEXITCODE" }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-native.ps1')
@@ -133,7 +133,7 @@ jobs:
         run: |
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
-            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
             if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 returned exit code $LASTEXITCODE" }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-package.ps1')
@@ -185,7 +185,7 @@ jobs:
             $shaFile = "$zip.sha256"
             $sha = (Get-Content $shaFile -Raw).Trim().Split(' ')[0]
             $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
-            & (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -OutputPath $notesFile
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -OutputPath $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'New-ReleaseNotes.ps1 failed' }
 
             $ErrorActionPreference = 'Continue'
