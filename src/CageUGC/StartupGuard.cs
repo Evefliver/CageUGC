@@ -20,7 +20,7 @@ internal static class StartupGuard
         session = Sessions.Current, enabled = settings.StartupProtection, watching = Volatile.Read(ref watching) != 0,
         examined = Volatile.Read(ref examined), suppressed = Volatile.Read(ref suppressed),
         rules = settings.StartupEntries, matched = ReadEntries(settings.StartupEntries).ToArray(),
-        recent = outcomes.TakeLast(20).ToArray()
+        recent = outcomes.TakeLast(20).ToArray(), inputMethod = InputMethodGuard.Status()
     };
 
     internal static bool Matches(string entry, string rule) => rule.EndsWith('*') ?

@@ -118,6 +118,7 @@ public partial class MainWindow : Window
             DesktopTools.LiveInputAllowed = () => inputAllowed;
             service = new SessionPipe(HandleMcp);
             service.Start();
+            InputMethodGuard.Start(Sessions.Current, close.Token);
             if (quietStartup) _ = Task.Run(() => StartupGuard.Watch(settings, close.Token));
             show = new(false, EventResetMode.AutoReset, SessionPipe.ShowEvent);
             showWait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Dispatcher.BeginInvoke(() =>

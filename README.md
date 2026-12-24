@@ -130,6 +130,8 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 
 新建分身后，CageUGC 可按设置抑制已登记的自启动项。只在新分身中核对启动记录、程序路径和会话号。默认清单从「桌面与视觉」修改，手动启动其他应用仍按原流程。
 
+分身工作台启动时还会启动**输入法守卫**：只在当前分身会话内清理随用户配置加载的搜狗输入法组件（SogouImeBroker、SogouCloud、SGTool 等），并切回微软拼音；组件被再次加载时守卫会继续清理。主桌面会话不受影响。此守卫常驻于工作台进程，不随启动保护开关关闭；`cage_startup` 返回的 `inputMethod` 给出 running / killed / restored 计数。
+
 ## 下载与运行（Windows x64）
 
 1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载最新的 `CageUGC-0.8.0-win-x64.zip`（也可下载对应 `.sha256` 文件核对哈希）。

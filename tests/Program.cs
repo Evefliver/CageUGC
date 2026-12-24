@@ -187,6 +187,14 @@ var bulletin = Model(SharedWork.Run(b, Args(new { action = "poll", after = post.
 Check(bulletin.GetProperty("messages")[0].GetProperty("kind").GetString() == "handoff", "directed shared handoff reaches worker");
 Check(StartupGuard.Matches("QuarkUpdaterTaskUser1.0", "QuarkUpdaterTaskUser*") &&
     !StartupGuard.Matches("Explorer", "QuarkUpdaterTaskUser*"), "startup rules have bounded prefix matching");
+Check(InputMethodGuard.IsSogou("SogouImeBroker", @"C:\Windows\SysWOW64\IME\SogouPY\SogouImeBroker.exe") &&
+    InputMethodGuard.IsSogou("SGTool", null) && InputMethodGuard.IsSogou("SOGOUSmartAssistant", null) &&
+    InputMethodGuard.IsSogou("unknown", @"C:\Program Files (x86)\SogouInput\16.10.0.6125\SogouCloud.exe") &&
+    !InputMethodGuard.IsSogou("TextInputHost", @"C:\Windows\System32\TextInputHost.exe") &&
+    !InputMethodGuard.IsSogou("ctfmon", @"C:\Windows\System32\ctfmon.exe") && !InputMethodGuard.IsSogou("msedge", null),
+    "input method guard targets only Sogou components");
+Check(InputMethodGuard.InScope(3, 3) && !InputMethodGuard.InScope(3, 1) && !InputMethodGuard.InScope((int)Sessions.Console, (int)Sessions.Console),
+    "input method guard is limited to its own work session");
 if (args is ["--minimal"])
 {
     Console.WriteLine(JsonSerializer.Serialize(new { checks, count = checks.Count }, Store.Json));
