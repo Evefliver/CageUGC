@@ -18,7 +18,7 @@ internal static class CollaborationWindow
     internal static void Show(Window owner, int initialTab = 0)
     {
         var dialog = Ui.Dialog(owner, initialTab == 2 ? "共享工作区" : "多 AI 协作", 900, 630);
-        var page = Ui.Page("协作工作区", "在本机上共享资料、交接任务和协调分身操作。");
+        var page = Ui.Page("协作工作区");
         dialog.Content = page;
         var message = Ui.Info();
         DockPanel.SetDock(message, Dock.Bottom);
@@ -26,6 +26,8 @@ internal static class CollaborationWindow
         var tabs = new TabControl();
         page.Children.Add(tabs);
         var stop = ToolWindows.BindLifetime(dialog);
+        var sessions = (owner as MainWindow)?.SessionsPage;
+        var hub = new TabItem { Header = "AI 会话" };
 
         TeamOptions options = TeamOptions.Load();
         var workers = Ui.Grid(("工作 AI", "Ai", 0));
@@ -105,6 +107,12 @@ internal static class CollaborationWindow
             ShowMessage($"已撤销 {selected.Ai}。");
         }));
         workers.SelectionChanged += (_, _) => UpdateActions();
+        if (sessions != null)
+            SettingsWindow.Action(workerActions, "查看会话", () =>
+            {
+                sessions.SelectWorker((workers.SelectedItem as WorkerRow)?.Ai);
+                tabs.SelectedItem = hub;
+            });
 
         var dispatch = Tab(tabs, "租约调度");
         var stateLine = Ui.Info("刷新后可查看当前分身的状态。");
@@ -117,6 +125,12 @@ internal static class CollaborationWindow
         deny = SettingsWindow.Action(decisions, "拒绝选中", async () => await Decide("deny"));
         revoke = SettingsWindow.Action(decisions, "收回当前租约", async () => await Decide("revoke"));
         requests.SelectionChanged += (_, _) => UpdateActions();
+        if (sessions != null)
+            SettingsWindow.Action(decisions, "查看申请人会话", () =>
+            {
+                sessions.SelectWorker((requests.SelectedItem as RequestRow)?.Worker);
+                tabs.SelectedItem = hub;
+            });
         dispatch.Children.Add(Ui.Info("外部调度模式由调度者的 MCP 工具处理申请；内置调度模式可以在这里批准。"));
 
         var share = Tab(tabs, "共享资料");
@@ -226,10 +240,40 @@ internal static class CollaborationWindow
         })), "Primary");
         assistant.Children.Add(output);
 
-        tabs.SelectedIndex = initialTab;
+        var accessTab = tabs.Items[0];
+        var leaseTab = tabs.Items[1];
+        var documentsTab = tabs.Items[2];
+        var initial = tabs.Items[initialTab];
+        if (sessions != null)
+        {
+            if (sessions.Parent is TabItem previous) previous.Content = null;
+            hub.Content = sessions;
+            tabs.Items.Insert(0, hub);
+            sessions.OpenAccess = () => tabs.SelectedItem = accessTab;
+            sessions.OpenDocuments = () => tabs.SelectedItem = documentsTab;
+            sessions.OpenLease = async id =>
+            {
+                tabs.SelectedItem = leaseTab;
+                await Execute(async () =>
+                {
+                    await RefreshTeam();
+                    requests.SelectedItem = requests.Items.OfType<RequestRow>().FirstOrDefault(item => item.Worker == id);
+                });
+            };
+            SettingsWindow.Action(sharedActions, "用于 AI 任务", () => Try(() =>
+            {
+                if (notes.SelectedItem is not DocumentRow row) throw new CageException("CG822", "请先选择共享文档。");
+                sessions.LoadNote(row.Key);
+                tabs.SelectedItem = hub;
+            }));
+            dialog.Closed += (_, _) => hub.Content = null;
+        }
+        tabs.SelectedItem = initialTab == 0 && sessions != null ? hub : initial;
         tabs.SelectionChanged += (_, args) =>
         {
-            if (args.Source == tabs && tabs.SelectedIndex == 2) Try(RefreshDocs);
+            if (args.Source != tabs) return;
+            message.Text = "";
+            if (tabs.SelectedItem == documentsTab) Try(RefreshDocs);
         };
         RefreshWorkers();
         RefreshRules();

@@ -3,11 +3,17 @@
 [![CI](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml/badge.svg)](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-CageUGC 0.8.0+20261223.1 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
+CageUGC 1.1.0+20261227.2 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
 
 - 仓库地址：<https://github.com/Evefliver/CageUGC>；预编译 Windows x64 包见 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases)。
 - 许可证：主体采用 **MIT + NO CLAUDE（MITNC-1.0）**（`LicenseRef-MITNC-1.0`）——对其他主体给予 MIT 式授权，明确排除 Anthropic 及其关联方/代理/Claude 与爬虫等系统。该许可证属于**源码可用（source-available）**而非 OSI 认证开源许可证，详见下文[许可证与第三方组件](#许可证与第三方组件)。
 - 隐私边界：源码仓库和 Release 压缩包**不包含**本机 `Data/`、`settings.json`、个人绝对路径配置、抓包记录、日志或实机隐私截图。运行后产生的数据只保存在本机解压目录的 `Data/` 下。使用前请阅读 [`使用声明.md`](src/CageUGC/Assets/USAGE-NOTICE.md)。
+
+1.1.0 在「多 AI 协作」中接入 T3 Code。可在同一会话切换 AI、使用共享草稿、关联工作 AI 和查看分身租约。内嵌页面默认简体中文。详见[多 AI 协作](docs/CODE-1.1.0.md)。
+
+键鼠支持多普通键长按、键鼠同步、相对移动、左右修饰键和小键盘。专注预览置顶，普通预览自动收起时提供模式选择。新增 `cage_input_combo` 和 `cage_key_list`，共 66 个 MCP 工具。见[键鼠操作与专注预览](docs/INPUT-1.1.0.md)。
+
+0.8.1 可保留分身音频设备并静音本机查看器。MCP 可按分身或应用进程收听、读电平和测试音频，工作台可随时停止。见[分身音频使用说明](docs/AUDIO-0.8.1.md)。
 
 0.8.0 加入首次使用声明、按帧连续观察与输入前复核、AI 暂停和专注预览。工具页使用独立布局，设置、协作与分身工作台随宽度调整分栏。见 [0.8.0 使用与操控](docs/DESKTOP-0.8.0.md)。
 
@@ -55,7 +61,7 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 
 - **页面锚点识别（快、准、无 skill）**：新增 `cage_anchor_save / cage_anchor_list / cage_anchor_delete / cage_page_state / cage_page_wait`。保存窗口局部画面后，`cage_page_state` 用归一化灰度匹配返回 `page / score / matched`；实测主编辑器锚点 0.9526，另外两个候选仅 0.65/0.68，`tookMs` 约 267–415 ms（主要是 WGC 捕获），`matchMs` 6–15 ms。`cage_page_wait` 可等指定页面，`cage_flow_run` 用 `waitPage / assertPage` 做验证。
 - **流程/工作流**：`cage_flow_run` 的 `steps` 支持 focus / focusWindow / key / text / click(point) / clickAnchor / ocrClick / scroll / sleep / waitAnchor / waitPage / assertPage / capture / pageState，失败即停并回 failedAt。`cage_workflow_list / cage_workflow_run` 提供内置流程（miliastra.focus / classic_archives / main_editor / sandbox / resources；genshin.focus / paimon / close_paimon / qianxing / editor）；另新增 `cage_genshin_state`、`cage_genshin_open`、`cage_miliastra_state`、`cage_miliastra_open` 语义入口。`cage_ocr` 支持 `region` 裁切并配合 `ocrClick`。
-- **MCP 命名规范化与用途**：52 个工具（当前为 54 个规范工具）统一 `cage_*` + 域前缀；`ugc_assets / ugc_inspect` 的规范名为 `cage_ugc_assets / cage_ugc_inspect`（旧名保留为别名）；annotations 带 `title / cageCategory`；新增 `cage_tool_catalog`（分类、别名、用途，可查询）。完整参考：[MCP 工具目录](docs/MCP-TOOLS.md)。
+- **MCP 命名规范化与用途**：52 个工具（0.8.1 共 60 个规范工具）统一 `cage_*` + 域前缀；`ugc_assets / ugc_inspect` 的规范名为 `cage_ugc_assets / cage_ugc_inspect`（旧名保留为别名）；annotations 带 `title / cageCategory`；新增 `cage_tool_catalog`（分类、别名、用途，可查询）。完整参考：[MCP 工具目录](docs/MCP-TOOLS.md)。
 - **软件内页面，不再弹窗**：点击左侧导航（设置、文件传输、网络与抓包、运行库、活动日志、多 AI 协作、共享工作区、诊断与修复）改为在窗口内直接切换 PageHost 页面；左侧导航保持高亮，页面顶部有「← 返回」、Esc 也可返回；RDP 预览的 WindowsFormsHost 在页面打开时折叠以解决 WinForms airspace 覆盖问题。ViewerSmoke 已逐页跑通 8/8 页面（浅色/深色）。
 - **多 AI（含自定义规则）复核**：live-collaboration 8 项通过：RDP 工作台、Notepad 窗口/截图、手动控制阻止并行 AI、`cage_team save_rule` 自定义 scout 规则（优先级 6 / 默认 60 / 单次 180 / 累计 720）并在申请时把 999 秒截到 180、高优先级排队+10 分钟租约、调度者离线收权、共享文档冲突/交接/材料传输、内置任务不依赖 Skill 或模型凭据。协作调度与共享工作区核心规则由 `tests/Program.cs` 中的本地回归覆盖（无需额外本地证据文件）。
 - **原神 7.3 实机验证**：`cage_genshin_open {page:"paimon"}` 1.36s 打开派蒙菜单（genshin.paimon 锚点 0.9673）；`qianxing` 10.2s 展开千星奇域菜单；确认 我的奇域 锚点 0.9668 → 点 编辑 → 千星奇域编辑器加载成功。另修复长 flow 的 16s 本地 RPC 超时（放宽到 120s，17s 流程实测通过）。
@@ -134,7 +140,7 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 
 ## 下载与运行（Windows x64）
 
-1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载最新的 `CageUGC-0.8.0-win-x64.zip`（也可下载对应 `.sha256` 文件核对哈希）。
+1. 从 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases) 下载已发布的 Windows x64 包（也可下载对应 `.sha256` 文件核对哈希）。
 2. 解压到你有写权限的目录，双击 `CageUGC-Start.cmd`（或直接运行 `CageUGC.exe`）。发布包为 .NET 10 自包含版本，无需另外安装 .NET Desktop Runtime。
 3. 首次运行会在**该解压目录**下创建 `Data/`（`settings.json`、日志、截图、项目、文件交换和抓包数据），这些运行数据只留在你本机。请在首次打开时阅读并确认使用声明。
 
@@ -151,7 +157,8 @@ Windows 11 的 `taskmgr.exe` 在 Windows 子会话中会立即退出并返回 `0
 
 ```powershell
 # 一键构建干净发布包（编译原生 + C# 自包含发布 + 隐私门禁 + 打包 zip 与 .sha256）
-# 产物写入 artifacts/release/，包内顶层目录为 CageUGC-0.8.0-win-x64/，不含 Data/ 或 settings.json。
+# 产物默认写入 artifacts/release/，包内顶层目录为 CageUGC-1.1.0-win-x64/，不含 Data/ 或 settings.json。
+# 构建脚本自动下载并校验 T3 Code 官方 Windows x64 归档。离线构建可将 CAGE_T3_ARCHIVE 指向同一归档。
 pwsh -File tools/Build-Release.ps1
 
 # 单独编译原生 WGC 捕获 DLL（输出到 src/CageUGC/obj/QxWindowCapture.dll）
@@ -161,7 +168,7 @@ pwsh -File tools/Build-Native.ps1
 # 提示：在未安装 MSVC 开发机上临时调试时可加环境变量 $env:CageQxUsePrebuilt='true'（仅本地调试，正式构建/CI 默认关闭）。
 dotnet run --project tests/CageUGC.Tests.csproj -c Release
 
-# 对构建产物或解压后的发布包运行 6 项纯本地 MCP stdio 冒烟（不连接任何分身命名管道）
+# 对构建产物或解压后的发布包运行 8 项纯本地 MCP stdio 冒烟（不连接任何分身命名管道）
 node tests/mcp-smoke.cjs "<解压后的 CageUGC.exe 路径>" --offline
 
 # 公开源码树卫生自检（检查个人路径、UID、令牌、运行时 Data/ 或二进制误提交）

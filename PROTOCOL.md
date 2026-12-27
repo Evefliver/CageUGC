@@ -4,7 +4,13 @@
 
 ## 帧与身份
 
+应用 1.1.0 继续使用协议 v1。离线 `cage_key_list` 返回键名和别名。`cage_input_combo` 在一个桌面请求内协调持续按键、短按、鼠标按键与移动，沿用租约和断线清理。专注预览中 begin/end 不触发自动最小化或自动还原。见[参数和示例](docs/INPUT-1.1.0.md)。
+
 每帧以 4 字节小端无符号长度开头，后接 UTF-8 JSON。请求上限为 64 KiB，响应上限为 16 MiB。一次管道连接传输一个请求和一个回执。两端核对协议版本、请求编号及 Windows 会话。管道限定同一 Windows 用户。
+
+0.8.2 的 `cage_key_hold`、`cage_mouse_hold`、`cage_drag`、`cage_long_drag` 使用已有桌面请求帧。按下、保持、移动与释放在同一请求内完成。断开管道触发取消。每次手势最多 10 秒，单次请求期限仍为 16 秒。见[键鼠参数与按帧操作](docs/INPUT-0.8.2.md)。
+
+0.8.1 在结果中增加可空的 `audio` 字段。非空值是 PCM16 WAV 的 Base64，stdio 端把它转为 `type=audio`、`mimeType=audio/wav` 的内容块，与 JSON 测量信息一同返回。后台音频流限定到同一 MCP 实例，读取使用采样序号。见[分身音频协议及实例](docs/AUDIO-0.8.1.md)。
 
 ```json
 {"version":1,"id":"32 位 GUID","actor":{"id":"worker-a","role":"worker","instance":"32 位 GUID","token":"本地凭据"},"call":{"name":"cage_team","arguments":{"action":"status"}}}

@@ -36,7 +36,8 @@ internal static class Program
                 return 0;
             }
 
-            bool oneClick = args is ["--start"];
+            bool minimized = args is ["--start-minimized"];
+            bool oneClick = minimized || args is ["--start"];
             bool quiet = args is ["--workspace", _, _, "--quiet-startup"];
             bool worker = args is ["--workspace"] || (oneClick && Sessions.IsWorkSession(Sessions.Current)) ||
                 ((args.Length == 3 || quiet) && args[0] == "--workspace" && int.TryParse(args[1], out var expected) &&
@@ -58,11 +59,12 @@ internal static class Program
             {
                 var error = CageException.From(e.Exception);
                 Store.Log("error", error.Code, error.Message + Environment.NewLine + e.Exception.StackTrace);
-                ShowAlert("运行错误", error.Display);
+                if (!minimized) ShowAlert("运行错误", error.Display);
                 e.Handled = true;
             };
+            if (minimized && !worker && !UsageNotice.Acknowledged) return 2;
             if (!worker && !UsageNotice.ConfirmFirstUse()) return 0;
-            var main = new MainWindow(worker, oneClick, migrate, quiet);
+            var main = new MainWindow(worker, oneClick, migrate, quiet || minimized);
             app.MainWindow = main;
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             return app.Run(main);
@@ -71,7 +73,7 @@ internal static class Program
         {
             var error = CageException.From(exception);
             Store.Log("error", error.Code, error.Message + Environment.NewLine + exception.StackTrace);
-            if (args.FirstOrDefault() is "mcp" or "--check-install")
+            if (args.FirstOrDefault() is "mcp" or "--check-install" or "--start-minimized")
                 System.Console.Error.WriteLine(error.Display);
             else
                 ShowAlert("启动失败", error.Display);
@@ -114,6 +116,7 @@ internal sealed record Settings
     public int DisplayWidth { get; init; } = 1600;
     public bool AutoConnectOnStart { get; init; }
     public bool Audio { get; init; }
+    public bool AudioMonitor { get; init; }
     public int SampleSeconds { get; init; } = 3;
     public int PressurePercent { get; init; } = 80;
     public int OcrWidth { get; init; } = 1600;

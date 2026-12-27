@@ -95,7 +95,7 @@ internal static class AutomationJournal
 
     internal static void Observe(string? name, JsonElement arguments, bool success)
     {
-        if (string.IsNullOrWhiteSpace(name) || IsManagement(name) || name is "cage_desktop_watch" or "cage_desktop_action") return;
+        if (string.IsNullOrWhiteSpace(name) || IsManagement(name) || name is "cage_desktop_watch" or "cage_desktop_action" or "cage_key_list") return;
         string raw = arguments.ValueKind == JsonValueKind.Object ? arguments.GetRawText() : "{}";
         lock (Gate)
         {
@@ -141,13 +141,13 @@ internal static class AutomationJournal
     }
 
     internal static bool PreviewWorthy(string name, JsonElement args) =>
-        name is "cage_input" or "cage_window_switch" or "cage_launch" or "cage_desktop_action"
+        InputGesture.ToolAction(name) != null || name is "cage_input" or "cage_window_switch" or "cage_launch" or "cage_desktop_action"
         || name == "cage_window_layout" && Mcp.Str(args, "action") != "status"
         || name == "cage_ui" && Mcp.Str(args, "action") is not (null or "observe" or "snapshot" or "wait")
         || name == "cage_history" && Mcp.Str(args, "action") is "undo" or "redo"
         || name is "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open";
 
-    private static bool IsActionTool(string name, JsonElement args) => name switch
+    private static bool IsActionTool(string name, JsonElement args) => InputGesture.ToolAction(name) != null || name switch
     {
         "cage_input" or "cage_window_switch" or "cage_launch" or "cage_input_mode" => true,
         "cage_window_layout" => Mcp.Str(args, "action") != "status",
@@ -160,6 +160,7 @@ internal static class AutomationJournal
         string part = name switch
         {
             "cage_input" => $"{Mcp.Str(args, "action")} {Mcp.Str(args, "value") ?? ""}",
+            _ when InputGesture.ToolAction(name) is { } gesture => $"{gesture} {Mcp.Str(args, "value") ?? Mcp.Str(args, "button") ?? "left"}",
             "cage_window_switch" => Mcp.Str(args, "window") ?? "",
             "cage_window_layout" => $"{Mcp.Str(args, "action") ?? "fit"} {Mcp.Str(args, "window") ?? ""}",
             "cage_launch" => $"{Mcp.Str(args, "app") ?? ""} {Mcp.Str(args, "path") ?? ""}",

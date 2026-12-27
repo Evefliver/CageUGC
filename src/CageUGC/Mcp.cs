@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace CageUGC;
 
-internal sealed record ToolResult(string Text, string? Image = null, bool IsError = false)
+internal sealed record ToolResult(string Text, string? Image = null, bool IsError = false, string? Audio = null)
 {
     internal static ToolResult From(object value, string? image = null) =>
         new(JsonSerializer.Serialize(value, Store.Wire), image);
@@ -33,17 +33,34 @@ internal static class Mcp
     private static readonly object TextField = new { type = "string" };
     private static readonly object NumberField = new { type = "integer" };
     private static readonly object FlagField = new { type = "boolean" };
+    private static readonly object ClipMs = new { type="integer", minimum=100, maximum=10000 };
+    private static readonly object AudioPid = new { type="integer", minimum=1 };
+    private static readonly object GestureMs = new { type = "integer", minimum = 1, maximum = 10000 };
+    private static readonly object DelayMs = new { type = "integer", minimum = 0, maximum = 10000 };
+    private static readonly object RelativeDelta = new { type = "integer", minimum = -4096, maximum = 4096 };
+    private static readonly object Buttons = new { type = "string", @enum = new[] { "left", "right", "middle" } };
+    private static readonly object RelativePoint = new { type = "array", items = new { type = "number", minimum = 0, maximum = 1 }, minItems = 2, maxItems = 2 };
+    private static object DragFields(bool longPress) => new { window = TextField, x = NumberField, y = NumberField,
+        toX = NumberField, toY = NumberField, button = Buttons, modifiers = TextField, keys = TextField, durationMs = GestureMs,
+        holdMs = longPress ? GestureMs : DelayMs, releaseDelayMs = DelayMs };
     private sealed record Tool(string Name, string Description, object InputSchema, object Annotations);
     private static readonly Tool[] Tools =
     [
         Declare("cage_status", "查看 CageUGC 会话、输入许可、性能与版本。", true),
         Declare("cage_windows", "列出当前分身的窗口、窗口标识和焦点。", true, new { includeMinimized = FlagField }),
+        Declare("cage_audio_status", "检查输出设备、授权、实际混音格式和当前监听状态。", true),
+        Declare("cage_audio_listen", "听取接下来的分身输出，默认 2 秒，返回 WAV 和电平。可传本分身 pid 限定进程树，includeAudio=false 仅取数值。", true, new { durationMs = ClipMs, pid = AudioPid, includeAudio = FlagField }),
+        Declare("cage_audio_start", "在单 AI 模式启动限时缓冲，可传本分身 pid。可边操作边读取，结束后保留 60 秒。", false, new { durationMs = new { type="integer", minimum=100, maximum=120000 }, pid=AudioPid }),
+        Declare("cage_audio_read", "用 stream 和上次 next 作为 offset 分段读取 WAV，可用 waitMs 等待新帧，offset 是 48 kHz 采样序号。includeAudio=false 只看电平。", true, new { stream=TextField, waitMs=new { type="integer", minimum=0, maximum=10000 }, offset=new { type="integer", minimum=0, maximum=5760000 }, durationMs=new { type="integer", minimum=1, maximum=10000 }, includeAudio=FlagField }, "stream"),
+        Declare("cage_audio_stop", "停止本连接的监听并立即清空缓存。传 stream 核对任务。", false, new { stream=TextField }),
+        Declare("cage_audio_test", "在分身内播放短测试音并校验回环。若开启本机外放将听到提示音。", false, new { includeAudio=FlagField }),
         Declare("cage_desktop_watch", "按需接收分身窗口画面。首次传 window，后续传 after=上次 frame 和 waitMs，画面无明显变化时只回传状态。画面存在内存中，坐标是整张返回图的 0–1 相对坐标。",
             true, new { window = TextField, after = TextField, waitMs = NumberField, includeImage = FlagField }),
-        Declare("cage_desktop_action", "依据 cage_desktop_watch 返回的 frame 操作。鼠标用归一化 point，键盘用 value，滚轮另传 delta。执行前复查窗口和画面，旧帧返回 CG332 与重新观察入口。",
-            false, new { frame = TextField, action = new { type = "string", @enum = new[] { "click", "scroll", "move", "key", "text" } },
-                point = new { type = "array", items = new { type = "number", minimum = 0, maximum = 1 }, minItems = 2, maxItems = 2 },
-                value = TextField, delta = NumberField }, "frame", "action"),
+        Declare("cage_desktop_action", "使用 cage_desktop_watch 的 frame。鼠标用归一化 point，拖动另传 toPoint。keyhold 或 combo 用 value 如 W+D，combo 可同时短按 tap 或 button。长按或移动用 durationMs，拖前/拖后停留用 holdMs/releaseDelayMs。滚轮用 delta。旧帧返回 CG332。",
+            false, new { frame = TextField, action = new { type = "string", @enum = new[] { "click", "rightclick", "scroll", "move", "key", "text", "keyhold", "combo", "longpress", "drag", "longdrag", "doubleclick", "middleclick" } },
+                point = RelativePoint, toPoint = RelativePoint, button = Buttons, modifiers = TextField, keys = TextField,
+                tap = TextField, tapDelayMs = DelayMs, tapDurationMs = GestureMs, mouseDelayMs = DelayMs, mouseDurationMs = GestureMs,
+                durationMs = GestureMs, holdMs = DelayMs, releaseDelayMs = DelayMs, value = TextField, delta = NumberField }, "frame", "action"),
         Declare("cage_ui", "结构化 Computer Use（优先于像素循环）：observe 读取当前窗口的 UI Automation 控件树，返回 rev、ref、role、name、value、state、bounds（actions 为按控件类型给出的动作提示）；用 rev+ref 或 name+role 调 invoke/toggle/set_value/focus/select/expand/collapse/scroll_into_view/click。动作会先核对控件是否仍同名、可见、同位置，失效返回 CG321。默认成功后返回新快照 state；returnState:false 只回执更快。wait 用本地条件（exists/gone/enabled/disabled/focused/value_equals/value_contains/title_contains/changed）代替固定等待。只读 observe/wait 不需要键鼠许可，动作需要。像素/自绘界面回退 cage_screenshot、cage_ocr、cage_input。", false,
             new { action = new { type = "string", @enum = new[] { "observe", "invoke", "toggle", "set_value", "focus", "select", "expand", "collapse", "scroll_into_view", "click", "wait" } },
                 window = TextField, rev = NumberField, @ref = TextField, name = TextField, role = TextField, process = TextField,
@@ -66,7 +83,7 @@ internal static class Mcp
         Declare("cage_anchor_delete", "删除一个已保存的页面锚点。", false, new { name = TextField }, "name"),
         Declare("cage_page_state", "快速页面状态识别：以锚点匹配 window（或按 process/title 找窗口），返回 page、score、matched 与全部锚点分数。无锚点时 anchorCount=0。", true, new { window = TextField, process = TextField, title = TextField }),
         Declare("cage_page_wait", "等待页面：轮询锚点直到 anchors 中任意一个命中（或任意锚点）并返回 waitedMs/state；超时返回 ok=false, timedOut=true。", true, new { window = TextField, process = TextField, title = TextField, anchors = new { type = "array", items = TextField }, timeoutMs = NumberField }),
-        Declare("cage_flow_run", "运行步骤流程。支持 focus/focusWindow/key/text/click(point)/clickAnchor/ocrClick/scroll/sleep/waitAnchor/waitPage/assertPage/capture/pageState/ui。ui 步骤用 {action:'ui',ui:{action:'invoke',name:'…',role:'Button'}}，等待可用 action:'wait'。每步回执含耗时；失败返回 failedAt 和复查工具。", false, new { window = TextField, process = TextField, title = TextField, steps = new { type = "array", items = new { type = "object" }, minItems = 1, maxItems = 100 } }, "steps"),
+        Declare("cage_flow_run", "运行步骤流程。支持 focus/focusWindow/key/text/click(point)/clickAnchor/ocrClick/scroll/sleep/waitAnchor/waitPage/assertPage/capture/pageState/ui。另支持 keyhold(value)、combo(value,tap,button)、longpress/doubleclick/middleclick(point)、drag/longdrag(point,toPoint)，坐标用 0–1，计时同 cage_desktop_action。ui 步骤用 {action:'ui',ui:{action:'invoke',name:'…',role:'Button'}}，等待可用 action:'wait'。失败返回 failedAt 和复查工具。", false, new { window = TextField, process = TextField, title = TextField, steps = new { type = "array", items = new { type = "object" }, minItems = 1, maxItems = 100 } }, "steps"),
         Declare("cage_workflow_list", "列出内置与 Data/Workflows/*.json 的自定义工作流（名称、标题、说明、步骤数、目标窗口）。", true),
         Declare("cage_workflow_run", "运行命名工作流（cage_workflow_list）。可传 window 覆盖目标窗口。genshin.editor 支持 archiveName。", false, new { name = TextField, window = TextField, process = TextField, title = TextField, archiveName = TextField }, "name"),
         Declare("cage_genshin_state", "按随包及本地锚点识别原神当前页面，返回候选、置信度和抓图后端。", true, new { window = TextField }),
@@ -80,9 +97,26 @@ internal static class Mcp
             new { action = TextField, name = TextField, title = TextField, text = TextField, mode = TextField, timeoutMs = NumberField,
                 window = TextField, save = FlagField, archiveName = TextField, gil = TextField, expected = TextField,
                 region = new { type = "array", items = new { type = "number" }, minItems = 4, maxItems = 4 } }),
-        Declare("cage_input", "向当前聚焦的分身窗口发送按键、文本、移动、单击或滚轮。key 支持 Ctrl+Shift+S 等组合键。坐标为分身物理像素。", false,
-            new { window = TextField, action = new { type = "string", @enum = new[] { "key", "text", "click", "move", "scroll" } },
-                value = TextField, x = NumberField, y = NumberField, delta = NumberField }, "window", "action"),
+        Declare("cage_key_list", "查询支持的键名、别名及组合键写法。不连接分身，不发送输入。", true),
+        Declare("cage_input_combo", "同步键鼠。value 如 W+D，持续 durationMs（默认 600）。期间可短按 tap 如 Space，或按 button，分别指定 tapDelayMs/tapDurationMs 和 mouseDelayMs/mouseDurationMs，默认从 0 开始按 80 ms。鼠标用物理像素 x,y，可加 toX,toY 全程移动。也可改用相对移动 dx,dy。结束自动松开。", false,
+            new { window = TextField, value = TextField, durationMs = GestureMs,
+                tap = TextField, tapDelayMs = DelayMs, tapDurationMs = GestureMs, button = Buttons,
+                mouseDelayMs = DelayMs, mouseDurationMs = GestureMs, x = NumberField, y = NumberField,
+                toX = NumberField, toY = NumberField, dx = RelativeDelta, dy = RelativeDelta }, "window", "value"),
+        Declare("cage_key_hold", "长按单键或多个普通键，如 W+A、W+D+Space、RShift+W。用 + 连接，最多 12 键。durationMs 默认 600，结束逆序松开。键名见 cage_key_list。", false,
+            new { window = TextField, value = TextField, durationMs = GestureMs }, "window", "value"),
+        Declare("cage_mouse_hold", "在分身物理像素 x,y 长按鼠标再松开，默认左键 600 ms。keys 可同时按住 W+A 等键。", false,
+            new { window = TextField, x = NumberField, y = NumberField, button = Buttons, modifiers = TextField, keys = TextField, durationMs = GestureMs }, "window", "x", "y"),
+        Declare("cage_drag", "分身物理像素 (x,y) 按下后拖到 (toX,toY) 再松开。默认左键，移动 durationMs 默认 350，拖前 holdMs 与拖后 releaseDelayMs 默认 0，总计 ≤10000 ms。keys 可同时按住 W+A 等键。", false,
+            DragFields(false), "window", "x", "y", "toX", "toY"),
+        Declare("cage_long_drag", "在分身物理像素 (x,y) 先长按 holdMs（默认 600），再用 durationMs（默认 350）拖到 (toX,toY)，停留 releaseDelayMs 后松开。总计 ≤10000 ms。支持左右中键和 modifiers 如 Shift。", false,
+            DragFields(true), "window", "x", "y", "toX", "toY"),
+        Declare("cage_input", "分身前台键鼠输入。key、keyhold、combo 用 value 如 W+A，keydown/keyup 单键，键名见 cage_key_list。鼠标物理像素 x,y，drag/longdrag 另传 toX,toY。长按或移动用 durationMs，拖前/拖后停留用 holdMs/releaseDelayMs。combo 同 cage_input_combo。", false,
+            new { window = TextField, action = new { type = "string", @enum = new[] { "key", "keydown", "keyup", "text", "click", "rightclick", "move", "scroll", "keyhold", "combo", "longpress", "drag", "longdrag", "doubleclick", "middleclick" } },
+                value = TextField, x = NumberField, y = NumberField, delta = NumberField, toX = NumberField, toY = NumberField,
+                keys = TextField, dx = RelativeDelta, dy = RelativeDelta, tap = TextField, tapDelayMs = DelayMs,
+                tapDurationMs = GestureMs, mouseDelayMs = DelayMs, mouseDurationMs = GestureMs,
+                button = Buttons, modifiers = TextField, durationMs = GestureMs, holdMs = DelayMs, releaseDelayMs = DelayMs }, "window", "action"),
         Declare("cage_ugc_assets", "枚举 CageUGC 项目目录内的 GIL、GIA、Lua、JSON 或 TypeScript 资产。", true),
         Declare("cage_ugc_inspect", "只读查看项目文件元数据，小型 JSON 同时返回顶层键。", true,
             new { path = TextField }, "path"),
@@ -131,7 +165,7 @@ internal static class Mcp
 
     private static Tool Declare(string name, string description, bool readOnly, object? fields = null, params string[] required)
         => new(name, description, new { type = "object", properties = fields ?? new { }, required, additionalProperties = false },
-            new { readOnlyHint = readOnly, destructiveHint = false, openWorldHint = name is "cage_launch" or "cage_input", title = McpCatalog.TitleOf(name), cageCategory = McpCatalog.CategoryOf(name) });
+            new { readOnlyHint = readOnly, destructiveHint = false, openWorldHint = name is "cage_launch" or "cage_input" || InputGesture.ToolAction(name) != null, title = McpCatalog.TitleOf(name), cageCategory = McpCatalog.CategoryOf(name) });
 
     internal static string? Str(JsonElement node, string name) =>
         node.ValueKind == JsonValueKind.Object && node.TryGetProperty(name, out var field) &&
@@ -175,6 +209,7 @@ internal static class Mcp
         var jobs = new List<Task>();
         Task? presence = null;
         bool initialized = false;
+        bool audioStarted = false;
 
         async Task Send(object packet)
         {
@@ -185,7 +220,7 @@ internal static class Mcp
 
         async Task Execute(string name, JsonElement parameters, JsonElement callId, CancellationTokenSource lifetime)
         {
-            bool ordered = name != "cage_desktop_watch";
+            bool ordered = name != "cage_desktop_watch" && !CloneAudio.IsTool(name);
             bool acquired = false;
             CancellationToken token = lifetime.Token;
             try
@@ -203,11 +238,14 @@ internal static class Mcp
                         : await Route(session, actor, parameters, token);
                 }
                 catch (Exception error) when (error is not OperationCanceledException) { result = ToolResult.Error(error); }
+                if (name=="cage_audio_start" && !result.IsError) audioStarted=true;
                 if (acquired) { orderedTools.Release(); acquired = false; }
                 token.ThrowIfCancellationRequested();
                 List<object> content = [new { type = "text", text = result.Text }];
                 if (result.Image is { Length: > 0 } image)
                     content.Add(new { type = "image", data = image, mimeType = "image/jpeg" });
+                if (result.Audio is { Length: > 0 } audio)
+                    content.Add(new { type = "audio", data = audio, mimeType = "audio/wav" });
                 await Send(Reply(callId, new { content, result.IsError }));
             }
             catch (OperationCanceledException)
@@ -290,6 +328,12 @@ internal static class Mcp
         }
         await stop.CancelAsync();
         await Task.WhenAll(jobs);
+        if (audioStarted)
+        {
+            using var deadline=new CancellationTokenSource(1000);
+            try { await Route(session,actor,BuiltInAssistant.Tool("cage_audio_stop"),deadline.Token); }
+            catch (Exception e) when (e is CageException or IOException or OperationCanceledException) { }
+        }
         if (presence is not null) await presence;
         return 0;
     }
@@ -299,6 +343,7 @@ internal static class Mcp
         string name = McpCatalog.ResolveAlias(Str(parameters, "name"));
         if (name == "cage_tool_catalog")
             return Task.FromResult(ToolResult.From(McpCatalog.Describe(Arguments(parameters), Tools.Cast<object>().ToArray())));
+        if (name == "cage_key_list") return Task.FromResult(ToolResult.From(KeyboardKeys.Describe()));
         if (name == "cage_workflow_list") return Task.FromResult(ToolResult.From(Flows.ListWorkflows()));
         bool hostAction = name is "cage_settings" or "cage_settings_set" or "cage_repair_settings" or
             "cage_logs" or "cage_diagnostics" or "cage_runtimes" or "cage_transfer_list" or "cage_shared" or "cage_shared_file" or "cage_guard" ||
@@ -390,14 +435,20 @@ internal static class Mcp
                 var (windowData, windowImage) = await WindowCapture.Capture(window, settings.OcrWidth, true, Flag(args, "save") == true, stop);
                 return ToolResult.From(windowData, windowImage);
             case "cage_input":
-                if (!inputAllowed) throw new CageException("CG309", "分身工作台的 MCP 键鼠权限为关闭。");
-                return ToolResult.From(DesktopTools.Input(window ?? "", Str(args, "action") ?? "", Str(args, "value"),
+            case var _ when InputGesture.ToolAction(name) != null:
+                Flows.RequireInput(inputAllowed);
+                string inputAction = InputGesture.ToolAction(name) ?? Str(args, "action") ?? "";
+                if (InputGesture.Supports(inputAction))
+                    return ToolResult.From(await DesktopTools.Gesture(window ?? "", InputGesture.Parse(inputAction, args), stop));
+                if (inputAction is "keydown" or "keyup") await DesktopTools.WaitForInput(stop);
+                return ToolResult.From(DesktopTools.Input(window ?? "", inputAction, Str(args, "value"),
                     Num(args, "x"), Num(args, "y"), Num(args, "delta")));
             case "cage_ui": return ToolResult.From(await Task.Run(() => ComputerUse.Handle(args, inputAllowed, stop), stop));
             case "cage_history": return await AutomationJournal.History(args, inputAllowed, stop);
             case "cage_record": return await AutomationJournal.Record(args, settings, stop);
             case "cage_script": return await AutomationJournal.Script(args, settings, inputAllowed, sample, stop);
             case "cage_tool_catalog": return ToolResult.From(McpCatalog.Describe(args, Tools.Cast<object>().ToArray()));
+            case "cage_key_list": return ToolResult.From(KeyboardKeys.Describe());
             case "cage_anchor_save":
             {
                 string anchorWindow = Flows.ResolveWindow(args);

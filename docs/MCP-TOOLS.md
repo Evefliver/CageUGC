@@ -1,6 +1,6 @@
 # CageUGC MCP 工具目录（0.6.0）
 
-当前构建的运行参数以 `tools/list`、`cage_tool_catalog` 和 [0.7.0 自动化说明](AUTOMATION-0.7.0.md) 为准。以下保留 0.6.0 的实测记录。
+1.1.0 共 66 个工具。查阅[多键长按、键鼠同步与专注预览](INPUT-1.1.0.md)、[分身音频](AUDIO-0.8.1.md)和[自动化说明](AUTOMATION-0.7.0.md)。当前构建参数以 `tools/list` 和 `cage_tool_catalog` 为准。以下保留 0.6.0 的实测记录。
 
 > 本文件由 `cage_tool_catalog` 的实时输出生成。规范名、标题、分类、别名与用途是同源机读元数据；MCP 客户端或 AI 可直接调用 `cage_tool_catalog {category:"…"}`，无需阅读 skill 文档就能知道每个工具的用途。
 

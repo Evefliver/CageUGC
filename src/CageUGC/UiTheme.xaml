@@ -465,10 +465,13 @@
                         <DockPanel Margin="{TemplateBinding Padding}">
                             <Path DockPanel.Dock="Right" Data="M0,1 L4,5 L8,1" Stroke="{DynamicResource Muted}"
                                   StrokeThickness="1.45" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="9,0,0,0"/>
-                            <ContentPresenter VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}"
+                            <ContentPresenter x:Name="SelectionLabel" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}"
                                               ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
                         </DockPanel>
                     </ToggleButton>
+                    <TextBox x:Name="PART_EditableTextBox" Style="{x:Null}" Visibility="Collapsed" Margin="9,2,29,2"
+                             VerticalContentAlignment="Center" Foreground="{TemplateBinding Foreground}" CaretBrush="{DynamicResource Ink}"
+                             IsReadOnly="{TemplateBinding IsReadOnly}" BorderThickness="0" Background="Transparent"/>
                     <Border x:Name="KeyboardRing" IsHitTestVisible="False" BorderThickness="1.5" CornerRadius="8" BorderBrush="Transparent"/>
                     <Popup x:Name="PART_Popup" Placement="Bottom" PlacementTarget="{Binding ElementName=Root}" AllowsTransparency="True"
                            IsOpen="{TemplateBinding IsDropDownOpen}" VerticalOffset="5" Focusable="False">
@@ -481,6 +484,10 @@
                     </Popup>
                 </Grid>
                 <ControlTemplate.Triggers>
+                    <Trigger Property="IsEditable" Value="True">
+                        <Setter TargetName="SelectionLabel" Property="Visibility" Value="Collapsed"/>
+                        <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                    </Trigger>
                     <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="KeyboardRing" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
                     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
                 </ControlTemplate.Triggers>

@@ -15,7 +15,7 @@ internal sealed class SettingsWindow : Window
     private readonly TextBox game, browser, root, miliastraTools, locale, seconds, pressure, pixels, proxy, analyzer, networkDevice, captureFilter;
     private readonly ComboBox display;
     private readonly ComboBox mainTheme, workerTheme;
-    private readonly CheckBox audio, mcpInput, autoConnect, startupProtection;
+    private readonly CheckBox audio, audioMonitor, mcpInput, autoConnect, startupProtection;
     private readonly CheckBox followTheme;
     private readonly CheckBox autoMinimize;
     private readonly TextBox startupEntries;
@@ -102,6 +102,10 @@ internal sealed class SettingsWindow : Window
         autoConnect = Ui.Style(new CheckBox { Content = "打开 CageUGC 时自动连接本机分身", IsChecked = settings.AutoConnectOnStart,
             Margin = new(0, 3, 0, 12) }, "Switch");
         desktop.Children.Add(audio);
+        audioMonitor = Ui.Style(new CheckBox { Content = "允许 AI 监听分身播放声音（不使用麦克风）",
+            IsChecked = settings.AudioMonitor, Margin = new(0, 3, 0, 2) }, "Switch");
+        desktop.Children.Add(audioMonitor);
+        desktop.Children.Add(Ui.Info("只开监听时静音查看器，保留分身音频设备。重连后生效，工作台可随时停止监听。"));
         desktop.Children.Add(autoConnect);
         var columns = new Grid();
         for (int i = 0; i < 3; i++) columns.ColumnDefinitions.Add(new());
@@ -131,10 +135,10 @@ internal sealed class SettingsWindow : Window
             IsChecked = settings.AllowMcpInputOnStart, Margin = new(0, 3, 0, 9) }, "Switch");
         automation.Children.Add(mcpInput);
         automation.Children.Add(Ui.Info("AI 输入只发送到已确认的分身前台窗口。也可在工作台临时打开或关闭键鼠权限。"));
-        autoMinimize = Ui.Style(new CheckBox { Content = "AI 操作时自动最小化主桌面分身画面",
+        autoMinimize = Ui.Style(new CheckBox { Content = "普通预览时，AI 操作自动最小化分身画面",
             IsChecked = settings.AutoMinimizeOnOperation, Margin = new(0, 9, 0, 4) }, "Switch");
         automation.Children.Add(autoMinimize);
-        var minimizeConsequences = Ui.Info("开启后的后果：每次 MCP 提交输入或窗口操作时，主桌面的「CageUGC · 分身画面」会先自动最小化，操作结束后恢复原窗口状态。期间你看不到预览，窗口会短暂从任务栏消失，操作结束后也不一定会自动回到最前；RDP 连接和分身内程序不受影响。关闭后预览保持原样，但自动操作期间请勿在预览上移动鼠标或点击，以免干扰。只读截图/OCR 不会触发最小化；此开关不影响键鼠许可。");
+        var minimizeConsequences = Ui.Info("普通预览会在 MCP 键鼠或窗口操作时暂时收起，结束后恢复。首次收起或操作中手动还原时，可在弹窗选择保持最小化或进入专注模式。专注预览置顶，手动最小化后由你恢复。只读截图和 OCR 不触发最小化。");
         minimizeConsequences.TextWrapping = TextWrapping.Wrap;
         automation.Children.Add(minimizeConsequences);
     }
@@ -242,7 +246,7 @@ internal sealed class SettingsWindow : Window
             Store.Save(initial with
             {
                 Game = game.Text.Trim(), Browser = browser.Text.Trim(), Projects = root.Text.Trim(), MiliastraTools = miliastraTools.Text.Trim(),
-                DisplayWidth = width, Audio = audio.IsChecked == true, SampleSeconds = sampling,
+                DisplayWidth = width, Audio = audio.IsChecked == true, AudioMonitor = audioMonitor.IsChecked == true, SampleSeconds = sampling,
                 PressurePercent = threshold, OcrWidth = size, OcrLanguage = locale.Text.Trim(),
                 Apps = entries.ToArray(), BrowserProxy = proxy.Text.Trim(), Wireshark = analyzer.Text.Trim(),
                 CaptureInterface = networkDevice.Text.Trim(), CaptureFilter = captureFilter.Text.Trim(),

@@ -44,6 +44,7 @@ function request(method, params) {
   checks.push("stdio handshake");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listing = (await request("tools/list", {})).result.tools;
+  assert.match(handshake.result.serverInfo.version, /^1\.1\.0\+/);
   assert.equal(new Set(listing.map(tool => tool.name)).size, listing.length);
   for (const name of ["cage_connection", "cage_input", "cage_ui", "cage_transfer", "cage_network", "cage_capture_start", "cage_capture_analyze",
     "cage_screenshot", "cage_ocr", "cage_ugc_inspect", "cage_runtimes", "cage_repair_settings"])
@@ -60,7 +61,30 @@ function request(method, params) {
   for (const action of ["observe", "invoke", "set_value", "wait"]) assert(uiSchema.properties.action.enum.includes(action), action);
   assert.ok(uiSchema.properties.returnState && uiSchema.properties.until && uiSchema.properties.rev, "cage_ui exposes structured UI arguments");
   checks.push("cage_ui schema: observe/actions/wait, rev guard and returnState");
+  for (const [name, required] of Object.entries({
+    cage_key_hold: ["window","value"], cage_input_combo: ["window","value"], cage_mouse_hold: ["window","x","y"],
+    cage_drag: ["window","x","y","toX","toY"], cage_long_drag: ["window","x","y","toX","toY"]
+  })) {
+    const tool = listing.find(t => t.name === name);
+    assert.equal(tool.annotations.readOnlyHint, false);
+    assert.deepEqual(tool.inputSchema.required, required);
+    assert.equal(tool.inputSchema.properties.durationMs.maximum, 10000);
+    if (name.includes("drag")) assert.equal(tool.inputSchema.properties.holdMs.minimum, name === "cage_long_drag" ? 1 : 0);
+  }
+  for (const name of ["cage_input","cage_desktop_action"]) {
+    const fields = listing.find(t => t.name === name).inputSchema.properties;
+    for (const action of ["keyhold","combo","longpress","drag","longdrag","doubleclick","middleclick"])
+      assert(fields.action.enum.includes(action), action);
+    assert(name === "cage_input" ? fields.toX && fields.toY : fields.toPoint.maxItems === 2);
+  }
+  checks.push("timed keyboard, mouse and drag tools + pixel and frame gestures");
   const get = async (name, args = {}) => JSON.parse((await request("tools/call", { name, arguments: args })).result.content[0].text);
+  const keyboard = await get("cage_key_list");
+  assert.equal(keyboard.count,keyboard.keys.length);
+  assert.equal(keyboard.maxChord,12);
+  for (const key of ["NumPadEnter","RAlt","RShift","LWin","PrintScreen","Pause","ScrollLock","Slash","F24","NumPad9"])
+    assert(keyboard.keys.some(k=>k.name===key), key);
+  checks.push("offline keyboard inventory, aliases and 1.1.0 handshake");
   assert.equal((await get("cage_tool_catalog")).count, listing.length);
   assert.ok((await get("cage_workflow_list")).workflows.some(flow => flow.name === "genshin.editor" && flow.stateDriven));
   checks.push("offline MCP discovery includes state-driven navigation");

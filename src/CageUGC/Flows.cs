@@ -161,6 +161,12 @@ internal static class Flows
         {
             index++;
             string action = (Mcp.Str(step, "action") ?? "").Trim().ToLowerInvariant();
+            if (InputGesture.Supports(action))
+            {
+                RequireInput(inputAllowed);
+                _ = InputGesture.Parse(action, step, new System.Drawing.Rectangle(0, 0, 1, 1));
+                continue;
+            }
             bool valid = action switch
             {
                 "focus" or "sleep" or "note" or "capture" or "page" or "pagestate" or "assertpage" or "waitpage" or "waitanchor" => true,
@@ -186,6 +192,14 @@ internal static class Flows
     private static async Task<(string Detail, object? Extra)> Execute(string action, JsonElement step, string window,
         Settings settings, bool inputAllowed, CancellationToken stop)
     {
+        if (InputGesture.Supports(action))
+        {
+            RequireInput(inputAllowed);
+            await EnsureForeground(window, stop);
+            var bounds = WindowCapture.InputArea(window);
+            var gesture = InputGesture.Parse(action, step, bounds);
+            return ($"已执行 {action}", await DesktopTools.Gesture(window, gesture, stop, bounds));
+        }
         switch (action)
         {
             case "focus":

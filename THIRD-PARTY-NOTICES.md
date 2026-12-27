@@ -12,6 +12,11 @@ Copyright (c) 2026 Evefliver
 
 ## 2. 保留各自许可证的例外部分（不随 MITNC-1.0 重新许可）
 
+### 多 AI 会话
+
+- [T3 Code 0.1.18](https://github.com/pingdotgg/t3code/releases/tag/v0.1.18) 的 Windows x64 官方归档作为独立组件随包提供。保留原有名称和版权说明，不以其名义发布 CageUGC。源码许可见 [T3 Code MIT](licenses/T3-Code-MIT.txt)，客户端第三方声明位于组件内的 `client/third-party-licenses.json`。
+- 内嵌客户端使用 Microsoft.Web.WebView2 1.0.4402.50。见 [SDK 许可](licenses/WebView2-LICENSE.txt)和[第三方声明](licenses/WebView2-NOTICE.txt)。浏览器运行时由系统提供。
+
 ### 2.1 GIL 核验 Python 脚本（GPL-3.0-only）
 
 `src/CageUGC/Assets/ResearchScripts/` 目录下的全部 `.py` 脚本标注为 **GPL-3.0-only**（文件首行带 `# SPDX-License-Identifier: GPL-3.0-only`），完整 GPL-3.0 许可证原文见 [`licenses/GPL-3.0.txt`](licenses/GPL-3.0.txt)。

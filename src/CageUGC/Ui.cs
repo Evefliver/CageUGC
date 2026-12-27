@@ -143,7 +143,7 @@ internal static class Ui
         return dialog.ShowDialog() == true;
     }
 
-    private static Button DialogButton(string label, bool primary, bool danger = false)
+    internal static Button DialogButton(string label, bool primary, bool danger = false)
     {
         var button = new Button { Content = label, MinWidth = 96, Padding = new Thickness(18, 7, 18, 7), Margin = new Thickness(8, 0, 0, 0) };
         if (danger) return Style(button, "DialogDanger");
@@ -160,7 +160,7 @@ internal static class Ui
         else if (Application.Current.TryFindResource("WindowChrome") is null) Install(Application.Current);
     }
 
-    private static Window AlertWindow(Window? owner, string title, string message, AlertKind kind, out StackPanel actions)
+    internal static Window AlertWindow(Window? owner, string title, string message, AlertKind kind, out StackPanel actions)
     {
         EnsureTheme();
         Window? activeOwner = owner is { IsVisible: true } ? owner : null;

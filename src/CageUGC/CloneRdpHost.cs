@@ -34,7 +34,7 @@ internal sealed class CloneRdpHost() : Forms.AxHost("A0C63C30-F08D-4AB4-907C-349
 
     internal int ConnectionState => IsHandleCreated ? Convert.ToInt32(Get(Client, "Connected"), CultureInfo.InvariantCulture) : 0;
 
-    internal void Connect(int width, int height, bool audio)
+    internal void Connect(int width, int height, bool renderAudio)
     {
         CreateControl();
         if (ConnectionState != 0) return;
@@ -47,7 +47,9 @@ internal sealed class CloneRdpHost() : Forms.AxHost("A0C63C30-F08D-4AB4-907C-349
 
         var secured = Get(client, "SecuredSettings2");
         Set(secured, "KeyboardHookMode", 0);
-        Set(secured, "AudioRedirectionMode", audio ? 0 : 2);
+        Set(secured, "AudioRedirectionMode", renderAudio ? 0 : 2);
+        // Only playback travels from the child. Never redirect the host microphone.
+        Set(Get(client, "AdvancedSettings8"), "AudioCaptureRedirectionMode", false);
         var advanced = Get(client, "AdvancedSettings7");
         Set(advanced, "RDPPort", ReadRdpPort());
         Set(advanced, "EnableCredSspSupport", true);

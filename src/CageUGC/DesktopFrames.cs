@@ -83,8 +83,9 @@ internal static class DesktopFrames
     {
         Flows.RequireInput(inputAllowed);
         string action = Mcp.Str(args, "action") ?? "";
-        if (action is not ("key" or "text" or "click" or "scroll" or "move"))
-            throw new CageException("CG304", "action 支持 key、text、click、scroll 或 move。");
+        bool gesture = InputGesture.Supports(action);
+        if (!gesture && action is not ("key" or "text" or "click" or "rightclick" or "scroll" or "move"))
+            throw new CageException("CG304", "不支持该按帧输入动作。");
         string? value = Mcp.Str(args, "value");
         if (action == "key") _ = DesktopTools.ParseChord(value ?? "");
         if (action == "text" && (value is not { Length: > 0 and <= 256 } || value.Any(char.IsControl)))
@@ -93,7 +94,7 @@ internal static class DesktopFrames
         if (action == "scroll" && delta is (null or 0 or < -1200 or > 1200))
             throw new CageException("CG304", "scroll 需要 -1200 至 1200 之间的非零 delta。");
         double[]? point = null;
-        if (action is "click" or "scroll" or "move")
+        if (action is "click" or "rightclick" or "scroll" or "move")
         {
             point = Mcp.DoubleArray(args, "point");
             if (point is not { Length: 2 } || point.Any(n => !double.IsFinite(n) || n < 0 || n > 1))
@@ -102,6 +103,7 @@ internal static class DesktopFrames
 
         var frame = Find(Mcp.Str(args, "frame"));
         if (frame is null) return Stale(null, "画面已过期，或该帧已经执行过动作。");
+        var plan = gesture ? InputGesture.Parse(action, args, frame.Area) : null;
         if (!frame.Foreground || frame.Occluded || frame.Clipped || !DesktopTools.IsForeground(frame.Window))
             return Stale(frame.Window, "该帧对应的窗口需要完整显示在前台。");
         await DesktopTools.WaitForInput(stop);
@@ -112,17 +114,23 @@ internal static class DesktopFrames
         {
             var current = Read(grab, new int[grab.Image.Width * grab.Image.Height]);
             if (!SameView(frame, current)) return Stale(frame.Window, "窗口焦点、身份或位置已改变。");
-            Point? pixel = point is null ? null : WindowCapture.MapPoint(new Rectangle(0, 0, frame.Width, frame.Height), point[0], point[1]);
+            var image = new Rectangle(0, 0, frame.Width, frame.Height);
+            var targets = gesture ? InputGesture.Parse(action, args, image) : null;
+            Point? pixel = point is null ? targets?.Start : WindowCapture.MapPoint(image, point[0], point[1]);
             if (Different(frame.Pixels, current.Pixels, frame.Width, frame.Height, pixel))
-                return Stale(frame.Window, pixel is null ? "窗口内容已改变。" : "点击或滚动目标附近的画面已改变。");
-            Point? screenPoint = point is null ? null : WindowCapture.MapPoint(frame.Area, point[0], point[1]);
-            await DesktopTools.FlowInput(frame.Window, action, value, screenPoint?.X, screenPoint?.Y, delta, stop, frame.Area);
+                return Stale(frame.Window, pixel is null ? "窗口内容已改变。" : "鼠标目标附近的画面已改变。");
+            if (targets?.End is { } end && Different(frame.Pixels, current.Pixels, frame.Width, frame.Height, end))
+                return Stale(frame.Window, "拖动终点附近的画面已改变。");
+            Point? screenPoint = point is null ? plan?.Start : WindowCapture.MapPoint(frame.Area, point[0], point[1]);
+            // A cancelled drag may already have changed the UI. Never reuse its frame.
             lock (Gate)
                 foreach (var id in Frames.Where(entry => entry.Value.Hwnd == frame.Hwnd).Select(entry => entry.Key).ToArray())
                     Frames.Remove(id);
+            if (plan != null) await DesktopTools.Gesture(frame.Window, plan, stop, frame.Area);
+            else await DesktopTools.FlowInput(frame.Window, action, value, screenPoint?.X, screenPoint?.Y, delta, stop, frame.Area);
             Store.Log("info", "CG332", $"按帧执行 {action} · 窗口 {frame.Window}");
             return ToolResult.From(new { ok = true, frame = frame.Id, window = frame.Window, action,
-                sent = new { x = screenPoint?.X, y = screenPoint?.Y },
+                sent = new { x = screenPoint?.X, y = screenPoint?.Y, toX = plan?.End?.X, toY = plan?.End?.Y },
                 next = new { tool = "cage_desktop_watch", arguments = new { window = frame.Window } } });
         }
     }

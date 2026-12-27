@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private volatile Sample? sample;
     private volatile Settings settings;
     private volatile bool inputAllowed;
+    private Wasapi.QuietViewer? quietViewer;
     private SessionPipe? service;
     private CloneRdpHost? rdp;
     private WindowsFormsHost? host;
@@ -46,11 +47,15 @@ public partial class MainWindow : Window
     private int previewAutomationDepth;
     private WindowState previewRestoreState = WindowState.Normal;
     private bool previewAutoMinimized;
+    private DateTime lastPreviewEnd;
+    private Window? previewChoice;
+    private readonly DispatcherTimer choiceTimeout = new() { Interval = TimeSpan.FromSeconds(7) };
     private DateTime previewAutomationAt;
     private DateTime settingsStamp;
     private ProcessManagerWindow? processManager;
     private Window? pageWindow;
     private bool focusedPreview;
+    private CodeDeskPage? codePage;
     private bool takingControl;
 
     public MainWindow(bool worker, bool oneClick, int? migrate = null, bool quietStartup = false)
@@ -70,7 +75,8 @@ public partial class MainWindow : Window
         (settings, string? problem) = Store.Load();
         settingsStamp = SettingsStamp();
         Ui.ApplyTheme(AppearanceMode.Resolve(settings, worker));
-        VersionText.Text = Program.Version;
+        VersionText.Text = string.Join(".", Program.Version.Split('.').Take(4));
+        VersionText.ToolTip = Program.Version;
         Title = worker ? $"CageUGC 工作台 · 会话 {Sessions.Current}" : "CageUGC · 分身画面";
         if (quietStartup) { ShowActivated = false; WindowState = WindowState.Minimized; }
         timer.Interval = TimeSpan.FromMilliseconds(worker ? 1000 : 500);
@@ -82,6 +88,19 @@ public partial class MainWindow : Window
             LayoutPreview();
         };
         Loaded += OnLoaded;
+        choiceTimeout.Tick += (_, _) => DismissPreviewChoice();
+        StateChanged += (_, _) =>
+        {
+            if (worker || closing || WindowState == WindowState.Minimized) return;
+            previewAutoMinimized = false;
+            if (previewAutomationDepth > 0 && !focusedPreview && settings.AutoMinimizeOnOperation)
+                Dispatcher.BeginInvoke(() =>
+                {
+                    if (previewAutomationDepth > 0 && !closing && !focusedPreview &&
+                        settings.AutoMinimizeOnOperation && WindowState != WindowState.Minimized)
+                        MinimizeForAutomation(true);
+                }, DispatcherPriority.Input);
+        };
         DpiChanged += (_, _) => QueuePreviewLayout();
         SizeChanged += (_, _) =>
         {
@@ -115,6 +134,8 @@ public partial class MainWindow : Window
             McpButton.IsEnabled = true;
             BuildProjects();
             if (settings.AllowMcpInputOnStart) McpInput.IsChecked = true;
+            MonitorAudio.IsChecked = settings.AudioMonitor;
+            CloneAudio.Allowed = settings.AudioMonitor;
             DesktopTools.LiveInputAllowed = () => inputAllowed;
             service = new SessionPipe(HandleMcp);
             service.Start();
@@ -137,7 +158,7 @@ public partial class MainWindow : Window
             {
                 _ = Dispatcher.BeginInvoke(() => MigrateWorkspace(existing));
             }
-            else if (oneClick && settings.AutoConnectOnStart)
+            else if (oneClick && (settings.AutoConnectOnStart || quietStartup))
             {
                 autoWorkspace = true;
                 _ = Dispatcher.BeginInvoke(() => Connect(this, new RoutedEventArgs()));
@@ -153,6 +174,9 @@ public partial class MainWindow : Window
         base.OnClosing(e);
         if (e.Cancel || closing) return;
         if (loggingOff) { e.Cancel = true; return; }
+        if (!closeConfirmed && codePage?.Running == true &&
+            !Ui.Confirm(this, "AI 会话服务仍在运行", "退出会停止本次启动的 AI 服务、任务和终端。请先保存工作。", "停止并退出", "取消", destructive: true))
+        { e.Cancel = true; return; }
         if (!closeConfirmed && !worker && LogoutTarget() is int session)
         {
             e.Cancel = true;
@@ -169,11 +193,14 @@ public partial class MainWindow : Window
         }
         closeConfirmed = true;
         closing = true;
+        DismissPreviewChoice();
+        codePage?.Dispose();
         inputAllowed = false;
         logoutReset.Stop();
         layoutSettle.Stop();
         logoutArmed = false;
         try { timer.Stop(); } catch (Exception error) { Store.Log("warning", "CG108", error.Message); }
+        if (worker) { CloneAudio.Allowed = false; CloneAudio.Reset(); }
         try { close.Cancel(); } catch (Exception error) { Store.Log("warning", "CG108", error.Message); }
         // Detach the RDP child while its WPF and WinForms handles are still valid. Keep every
         // cleanup step isolated so a teardown race can never turn into a blocking CG900 dialog.
@@ -364,7 +391,9 @@ public partial class MainWindow : Window
             sampled = 0;
             if (Sessions.Child() != existing || (existing.HasValue && !Sessions.IsDisconnected(existing.Value)))
                 throw new CageException("CG102", "其他软件刚刚连接子会话。");
-            fresh.Connect(width, width * 9 / 16, settings.Audio);
+            if (!settings.Audio && settings.AudioMonitor)
+                quietViewer = new Wasapi.QuietViewer();
+            fresh.Connect(width, width * 9 / 16, settings.Audio || quietViewer != null);
             LayoutPreview();
             Notice("正在连接分身画面。");
         }
@@ -456,6 +485,8 @@ public partial class MainWindow : Window
         manualGuard?.Dispose();
         manualGuard = null;
         viewing = null;
+        quietViewer?.Dispose();
+        quietViewer = null;
         if (worker || closing) return;
         timer.Interval = TimeSpan.FromMilliseconds(500);
         EmptyView.Visibility = Visibility.Visible;
@@ -494,6 +525,10 @@ public partial class MainWindow : Window
                 bool connected = Sessions.IsActive(Sessions.Current);
                 service?.ObserveConnection(connected && !DesktopProtection.Paused);
                 if (inputAllowed && !connected) McpInput.IsChecked = false;
+                if (!connected || DesktopProtection.Paused || !settings.AudioMonitor) CloneAudio.Reset();
+                if (!settings.AudioMonitor) MonitorAudio.IsChecked = false;
+                AudioActivity.Text = CloneAudio.Listening ? "● 正在监听分身声音" :
+                    CloneAudio.Allowed ? "空闲 · 仅在 MCP 请求时采集" : "分身音频监听已关闭";
             }
             int interval = settings.SampleSeconds * (sample?.Pressure == true ? 2 : 1);
             if (target is int id && (sampled == 0 || Stopwatch.GetElapsedTime(sampled).TotalSeconds >= interval))
@@ -641,10 +676,19 @@ public partial class MainWindow : Window
 
     private void FocusPreview(bool enabled)
     {
+        if (worker || focusedPreview == enabled) return;
         focusedPreview = enabled;
+        if (enabled)
+        {
+            DismissPreviewChoice();
+            RestorePreviewWindow();
+        }
+        else lastPreviewEnd = default;
+        Topmost = enabled;
         RailPanel.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         FocusPauseButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
         FocusPreviewButton.Content = enabled ? "退出专注" : "专注预览";
+        FocusPreviewButton.ToolTip = enabled ? "已置顶，AI 操作时保持可见。点击或按 Esc 退出专注。" : "隐藏导航栏并置顶，AI 操作时不自动最小化";
         SetRailWidth();
         QueuePreviewLayout();
     }
@@ -881,6 +925,28 @@ public partial class MainWindow : Window
         }
     }
 
+    private void ChangeAudioMonitor(object sender, RoutedEventArgs e)
+    {
+        if (!worker) return;
+        CloneAudio.Allowed = MonitorAudio.IsChecked == true && Store.Load().Settings.AudioMonitor;
+        if (!CloneAudio.Allowed)
+        {
+            CloneAudio.Reset();
+            if (MonitorAudio.IsChecked == true)
+            {
+                MonitorAudio.IsChecked = false;
+                Notice("请先在连接设置里允许 AI 监听分身声音，再重新连接。");
+            }
+        }
+    }
+
+    private void StopAudio(object sender, RoutedEventArgs e)
+    {
+        MonitorAudio.IsChecked = false;
+        CloneAudio.Reset();
+        Notice("已停止监听并清空暂存音频。");
+    }
+
     private void SetMcpInput(object sender, RoutedEventArgs e)
     {
         inputAllowed = worker && McpInput.IsChecked == true && Sessions.IsActive(Sessions.Current);
@@ -979,7 +1045,10 @@ public partial class MainWindow : Window
                 default: throw new CageException("CG113", "操作无效或当前画面未连接。");
             }
             return ToolResult.From(new { session = viewing, connecting = rdp is not null && !viewing.HasValue,
-                control = ControlMode.IsChecked == true, busy = launching, notice = Status.Text });
+                control = ControlMode.IsChecked == true, busy = launching, notice = Status.Text,
+                viewerPid = Environment.ProcessId, minimized = WindowState == WindowState.Minimized,
+                focusedPreview, topmost = Topmost, autoMinimize = settings.AutoMinimizeOnOperation && !focusedPreview,
+                audioGuard = quietViewer?.Muted, audioRoute = quietViewer!=null ? "monitor" : rdp==null ? "disconnected" : settings.Audio ? "playback" : "off" });
         }, DispatcherPriority.Normal, stop).Task;
     }
 
@@ -1036,26 +1105,72 @@ public partial class MainWindow : Window
             recovery = new { tool = "cage_connection", arguments = new { action = "status" } }, tookMs = clock.ElapsedMilliseconds });
     }
 
-    private ToolResult ApplyPreviewSignal(string? action)
+    private void DismissPreviewChoice()
+    {
+        choiceTimeout.Stop();
+        previewChoice?.Close();
+        previewChoice = null;
+    }
+
+    private void MinimizeForAutomation(bool restoredByUser)
+    {
+        previewRestoreState = WindowState;
+        previewAutoMinimized = true;
+        WindowState = WindowState.Minimized;
+        // The viewer is minimized, so an owned dialog would be minimized with it.
+        // Modeless and non-activating: never hold the worker's IPC call waiting for a choice.
+        if (!restoredByUser && DateTime.UtcNow - lastPreviewEnd < TimeSpan.FromSeconds(12)) return;
+        DismissPreviewChoice();
+        var choice = Ui.AlertWindow(null, restoredByUser ? "操作期间已还原窗口" : "选择 AI 操作时的预览方式",
+            "普通预览会在操作期间暂时最小化，结束后自动恢复。想一直看到分身画面，可以进入专注模式并置顶。\n\n不选择时沿用自动最小化，提示会在 7 秒后关闭。",
+            AlertKind.Info, out var actions);
+        choice.ShowActivated = false;
+        choice.Topmost = true;
+        if (!RestoreBounds.IsEmpty && RestoreBounds.Width > choice.Width)
+        {
+            choice.WindowStartupLocation = WindowStartupLocation.Manual;
+            choice.Left = RestoreBounds.Left + (RestoreBounds.Width - choice.Width) / 2;
+            choice.Top = RestoreBounds.Top + Math.Max(0, (RestoreBounds.Height - 280) / 2);
+        }
+        var keep = Ui.DialogButton("保持最小化", false);
+        var focus = Ui.DialogButton("进入专注模式", true);
+        keep.Click += (_, _) => DismissPreviewChoice();
+        focus.Click += (_, _) =>
+        {
+            DismissPreviewChoice();
+            if (PageHost.Visibility == Visibility.Visible) ClosePage();
+            FocusPreview(true);
+            if (WindowState == WindowState.Minimized) WindowState = previewRestoreState;
+        };
+        actions.Children.Add(keep);
+        actions.Children.Add(focus);
+        choice.Closed += (_, _) => { choiceTimeout.Stop(); previewChoice = null; };
+        previewChoice = choice;
+        choice.Show();
+        choiceTimeout.Start();
+    }
+
+    internal ToolResult ApplyPreviewSignal(string? action)
     {
         if (action == "begin")
         {
             previewAutomationDepth++;
             previewAutomationAt = DateTime.UtcNow;
-            if (settings.AutoMinimizeOnOperation && previewAutomationDepth == 1 && WindowState != WindowState.Minimized)
+            if (!focusedPreview && settings.AutoMinimizeOnOperation && previewAutomationDepth == 1 && WindowState != WindowState.Minimized)
             {
-                previewRestoreState = WindowState;
-                WindowState = WindowState.Minimized;
-                previewAutoMinimized = true;
-                Store.Log("info", "CG331", "AI 操作开始，已按设置自动最小化主桌面预览窗口。");
+                MinimizeForAutomation(false);
             }
             return ToolResult.From(new { ok = true, active = true, minimized = WindowState == WindowState.Minimized,
-                autoMinimize = settings.AutoMinimizeOnOperation });
+                focusedPreview, autoMinimize = settings.AutoMinimizeOnOperation && !focusedPreview });
         }
         if (action == "end")
         {
             previewAutomationDepth = Math.Max(0, previewAutomationDepth - 1);
-            if (previewAutomationDepth == 0) RestorePreviewWindow();
+            if (previewAutomationDepth == 0)
+            {
+                lastPreviewEnd = DateTime.UtcNow;
+                RestorePreviewWindow();
+            }
             return ToolResult.From(new { ok = true, active = previewAutomationDepth > 0, minimized = WindowState == WindowState.Minimized });
         }
         throw new CageException("CG113", "预览控制请求无效。");
@@ -1288,10 +1403,13 @@ public partial class MainWindow : Window
         try { ToolWindows.Runtimes(this); } finally { ToolWindows.PageHost = null; }
     }
 
+    internal CodeDeskPage SessionsPage => codePage ??= new CodeDeskPage(this);
+
     private void OpenCollaboration(object sender, RoutedEventArgs e)
     {
         try
         {
+            if (PageHost.Visibility == Visibility.Visible) ClosePage();
             CollaborationWindow.PageHost = dialog => ShowDialogAsPage(dialog, CollaborationNavButton);
             try { CollaborationWindow.Show(this); } finally { CollaborationWindow.PageHost = null; }
         }
@@ -1302,6 +1420,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            if (PageHost.Visibility == Visibility.Visible) ClosePage();
             CollaborationWindow.PageHost = dialog => ShowDialogAsPage(dialog, SharedNavButton);
             try { CollaborationWindow.Show(this, initialTab: 2); } finally { CollaborationWindow.PageHost = null; }
         }

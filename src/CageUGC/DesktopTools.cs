@@ -280,29 +280,86 @@ internal static class DesktopTools
         return (IntPtr)handle;
     }
 
-    internal static object Input(string window, string action, string? value, int? x, int? y, int? delta)
+    private static IntPtr CheckInput(string window)
     {
         DesktopProtection.Recheck.Value?.Invoke();
         if (LiveInputAllowed?.Invoke() == false) throw new CageException("CG309", "分身工作台的 MCP 键鼠权限已关闭。");
         if (DesktopProtection.Paused) throw new CageException("CG310", "分身保护正在暂停自动操作。");
-        IntPtr hwnd = RequireForeground(window);
+        return RequireForeground(window);
+    }
+
+    private static InputEvent Pointer(IntPtr hwnd, Point p)
+    {
+        var screen = Forms.SystemInformation.VirtualScreen;
+        if (!screen.Contains(p) || GetAncestor(WindowFromPoint(new(p.X, p.Y)), 2) != hwnd)
+            throw new CageException("CG303", "输入位置不在当前目标窗口可见区域。");
+        int dx = (int)Math.Round((p.X - screen.Left) * 65535d / Math.Max(1, screen.Width - 1));
+        int dy = (int)Math.Round((p.Y - screen.Top) * 65535d / Math.Max(1, screen.Height - 1));
+        return new() { Data = new() { Mouse = new() { X = dx, Y = dy, Flags = 0xC001 } } };
+    }
+
+    internal static async Task<object> Gesture(string window, InputGesture gesture, CancellationToken stop, Rectangle? expectedArea = null)
+    {
+        await WaitForInput(stop);
+        IntPtr hwnd = CheckInput(window);
+        if ((gesture.Start != null || gesture.Relative != null) && (IsDown(Forms.Keys.LButton) || IsDown(Forms.Keys.RButton) || IsDown(Forms.Keys.MButton)))
+            throw new CageException("CG304", "鼠标键已按下，无法安全移动到起点。");
+        static bool IsDown(Forms.Keys key) => (GetAsyncKeyState(KeyboardKeys.VirtualKey(key)) & 0x8000) != 0;
+        if (gesture.KeysToHold.Any(IsDown) || gesture.Pulses.Any(p => p.Keys.Any(IsDown)))
+            throw new CageException("CG304", "手势所需的按键已处于按下状态，请先释放。");
+        static void Send(InputEvent item)
+        {
+            if (SendInput(1, [item], Marshal.SizeOf<InputEvent>()) != 1)
+                throw new CageException("CG306", $"Windows 拒绝键鼠事件（{Marshal.GetLastPInvokeError()}）。请核对按键状态和窗口权限。");
+        }
+        void Verify(Point? point)
+        {
+            CheckInput(window);
+            if (expectedArea is { } area && WindowCapture.InputArea(window) != area)
+                throw new CageException("CG302", "目标窗口位置已变化，手势已中断。");
+            if (point is { } p) _ = Pointer(hwnd, p);
+            if (gesture.Relative != null && (!GetCursorPos(out var cursor) || GetAncestor(WindowFromPoint(cursor), 2) != hwnd))
+                throw new CageException("CG303", "相对移动时指针不在目标窗口内。");
+        }
+        static void SetKey(Forms.Keys key, bool down)
+        {
+            if (down && IsDown(key))
+                throw new CageException("CG304", $"按键 {key} 已处于按下状态，请先释放。");
+            uint mouse = key switch
+            {
+                Forms.Keys.LButton => 2u,
+                Forms.Keys.RButton => 8u,
+                Forms.Keys.MButton => 32u,
+                _ => 0u
+            };
+            if (mouse == 0) Send(PhysicalKey(key, down));
+            else Send(new() { Data = new() { Mouse = new() { Flags = down ? mouse : mouse << 1 } } });
+        }
+        static void Relative(Point d) => Send(new() { Data = new() { Mouse = new() { X = d.X, Y = d.Y, Flags = 1 } } });
+        try { return await gesture.Run(window, Verify, p => Send(Pointer(hwnd, p)), SetKey, stop, Relative); }
+        finally { lastInput = Stopwatch.GetTimestamp(); }
+    }
+
+    internal static object Input(string window, string action, string? value, int? x, int? y, int? delta)
+    {
+        IntPtr hwnd = CheckInput(window);
         if (lastInput != 0 && Stopwatch.GetElapsedTime(lastInput).TotalMilliseconds < 90)
             throw new CageException("CG301", "输入请求过密。");
         List<InputEvent> events = [];
         switch (action)
         {
-            case "click" or "move" or "scroll":
-                if (x is null || y is null || !Forms.SystemInformation.VirtualScreen.Contains(x.Value, y.Value) ||
-                    GetAncestor(WindowFromPoint(new(x.Value, y.Value)), 2) != hwnd)
-                    throw new CageException("CG303", "点击位置不在当前目标窗口可见区域。");
-                var screen = Forms.SystemInformation.VirtualScreen;
-                int dx = (int)Math.Round((x.Value - screen.Left) * 65535d / Math.Max(1, screen.Width - 1));
-                int dy = (int)Math.Round((y.Value - screen.Top) * 65535d / Math.Max(1, screen.Height - 1));
-                events.Add(new() { Data = new() { Mouse = new() { X = dx, Y = dy, Flags = 0xC001 } } });
+            case "click" or "rightclick" or "move" or "scroll":
+                if (x is null || y is null) throw new CageException("CG303", "鼠标动作需要 x 和 y。");
+                events.Add(Pointer(hwnd, new(x.Value, y.Value)));
                 if (action == "click")
                 {
                     events.Add(new() { Data = new() { Mouse = new() { Flags = 2 } } });
                     events.Add(new() { Data = new() { Mouse = new() { Flags = 4 } } });
+                }
+                if (action == "rightclick")
+                {
+                    events.Add(new() { Data = new() { Mouse = new() { Flags = 8 } } });
+                    events.Add(new() { Data = new() { Mouse = new() { Flags = 16 } } });
                 }
                 if (action == "scroll")
                 {
@@ -320,13 +377,18 @@ internal static class DesktopTools
                 break;
             case "key" when value is not null:
                 var chord = ParseChord(value);
-                foreach (var button in chord) events.Add(Key((ushort)button, 0, Extended(button)));
-                foreach (var button in chord.Reverse()) events.Add(Key((ushort)button, 0, Extended(button) | 2));
+                foreach (var button in chord) events.Add(PhysicalKey(button, true));
+                foreach (var button in chord.Reverse()) events.Add(PhysicalKey(button, false));
+                break;
+            case "keydown" or "keyup" when value is not null:
+                var held = ParseChord(value);
+                if (held.Length != 1) throw new CageException("CG304", "keydown/keyup 需单个键。");
+                events.Add(PhysicalKey(held[0], action == "keydown"));
                 break;
             default: throw new CageException("CG304", "输入参数无效。");
         }
         RequireForeground(window);
-        if (action is "click" or "move" or "scroll" && GetAncestor(WindowFromPoint(new(x!.Value, y!.Value)), 2) != hwnd)
+        if (action is "click" or "rightclick" or "move" or "scroll" && GetAncestor(WindowFromPoint(new(x!.Value, y!.Value)), 2) != hwnd)
             throw new CageException("CG303", "目标已移出点击区域。");
         lastInput = Stopwatch.GetTimestamp();
         int size = Marshal.SizeOf<InputEvent>();
@@ -348,42 +410,21 @@ internal static class DesktopTools
         return new { window, action, sent };
     }
 
-    private static uint Extended(Forms.Keys key) => key is >= Forms.Keys.Prior and <= Forms.Keys.Down or
-        Forms.Keys.Insert or Forms.Keys.Delete ? 1u : 0u;
+    internal static Forms.Keys[] ParseChord(string value) => KeyboardKeys.Parse(value);
 
-    internal static Forms.Keys[] ParseChord(string value)
+    private static InputEvent PhysicalKey(Forms.Keys key, bool down)
     {
-        var parts = value.Split('+', StringSplitOptions.TrimEntries);
-        if (parts.Length is < 1 or > 4)
-            throw new CageException("CG304", "按键支持单键或 Ctrl、Shift、Alt 与主键的组合。");
-        var result = new List<Forms.Keys>();
-        foreach (string modifier in parts[..^1])
-        {
-            var key = modifier.ToLowerInvariant() switch
-            {
-                "ctrl" or "control" => Forms.Keys.ControlKey,
-                "shift" => Forms.Keys.ShiftKey,
-                "alt" => Forms.Keys.Menu,
-                _ => Forms.Keys.None
-            };
-            if (key == Forms.Keys.None || result.Contains(key))
-                throw new CageException("CG304", "组合键修饰键须为唯一的 Ctrl、Shift 或 Alt。");
-            result.Add(key);
-        }
-        string main = parts[^1];
-        if (main.Equals("esc", StringComparison.OrdinalIgnoreCase)) main = "Escape";
-        if (main.Length == 1 && main[0] is >= '0' and <= '9') main = "D" + main;
-        if (!Enum.TryParse(main, true, out Forms.Keys parsed) || !Enum.GetNames<Forms.Keys>().Contains(main, StringComparer.OrdinalIgnoreCase) ||
-            parsed is not (>= Forms.Keys.A and <= Forms.Keys.Z or >= Forms.Keys.D0 and <= Forms.Keys.D9 or
-                >= Forms.Keys.F1 and <= Forms.Keys.F24 or Forms.Keys.Enter or Forms.Keys.Escape or Forms.Keys.Back or
-                Forms.Keys.Tab or Forms.Keys.Space or >= Forms.Keys.Prior and <= Forms.Keys.Down or Forms.Keys.Insert or Forms.Keys.Delete))
-            throw new CageException("CG304", "不支持的主键。可用字母、数字、功能键和常用导航键。");
-        result.Add(parsed);
-        return result.ToArray();
+        uint flags = KeyboardKeys.Extended(key) | (down ? 0u : 2u);
+        // Right Shift uses its own scan code, not an E0 prefix.
+        if (key is Forms.Keys.LShiftKey or Forms.Keys.RShiftKey)
+            return Key(0, (ushort)(key == Forms.Keys.RShiftKey ? 0x36 : 0x2A), flags | 8u);
+        ushort vk = KeyboardKeys.VirtualKey(key);
+        ushort scan = (ushort)(MapVirtualKeyW(vk, 4) & 0xff); // MAPVK_VK_TO_VSC_EX; E0 is represented by flags.
+        return Key(vk, scan, flags);
     }
 
     private static bool IsRelease(InputEvent item) =>
-        item.Type == 1 ? (item.Data.Keyboard.Flags & 2) != 0 : item.Data.Mouse.Flags == 4;
+        item.Type == 1 ? (item.Data.Keyboard.Flags & 2) != 0 : item.Data.Mouse.Flags is 4 or 16 or 64;
 
     private static InputEvent Key(ushort vk, ushort scan, uint flags) =>
         new() { Type = 1, Data = new() { Keyboard = new() { Key = vk, Scan = scan, Flags = flags } } };
@@ -418,6 +459,9 @@ internal static class DesktopTools
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(NativePoint point);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] private static extern uint MapVirtualKeyW(uint code, uint mapType);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out NativePoint point);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, InputEvent[] events, int size);
 }

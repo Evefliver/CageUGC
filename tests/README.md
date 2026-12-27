@@ -12,12 +12,16 @@ dotnet run --project tests/CageUGC.Tests.csproj -c Release
 
 覆盖视口比例/尺寸、主题持久化、节流/坐标映射、OCR 目标合并、锚点阈值、脚本录制/回放、多 AI 租约、共享工作区、PCAP/PCAPNG 解析、设置原子写入与损坏恢复、路径穿越拦截、运行库检测、CPU 采样，以及本机 Windows OCR（`en-US`）测试图识别。所有测试产物只写入测试输出目录下的 `Data/`，不读写桌面安装的 `Data/`。
 
-### 离线 MCP stdio 冒烟（6 项纯本地检查）
+在没有活动分身的 Windows 桌面上可另用 `dotnet run --project tests/CageUGC.Tests.csproj -c Release -- --focus-preview` 验证专注预览的原生置顶状态、自动最小化和手动还原。使用屏幕外测试窗口，仅操作测试输出目录的设置。
+
+### 离线 MCP stdio 冒烟（8 项纯本地检查，包含键名目录与键鼠参数）
 
 ```powershell
 # 参数 1：CageUGC.exe 路径；参数 2：固定 --offline
-node tests/mcp-smoke.cjs ".\release\CageUGC-0.8.0-win-x64\CageUGC.exe" --offline
+node tests/mcp-smoke.cjs ".\release\CageUGC-1.1.0-win-x64\CageUGC.exe" --offline
 ```
+
+手工验收多 AI 页面可在独立测试输出目录运行 `CageUGC.Tests.exe --code-preview <空的截图目录>`。先将 `CAGE_T3_ARCHIVE` 指向已校验的 T3 Code 0.1.18 官方归档，确保没有活动分身和既有测试团队。可用 `CAGE_TEST_PROVIDER` 和 `CAGE_TEST_MODEL` 指定已接入的另一实例与模型。该测试创建本机测试会话，切换配置后恢复，不发送模型消息。截图可能含本机状态，不要公开。
 
 只验证 stdio 握手、`tools/list` 工具数量与关键 schema（含窗口捕获与 `cage_ui`）、本地 `cage_tool_catalog` 与 `cage_workflow_list`、未知工具 `-32602` 校验以及进程存活。**不打开任何命名管道**（内部以非分身会话号启动并跳过 `SessionPipe` 转发）。
 

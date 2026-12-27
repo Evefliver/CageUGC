@@ -95,7 +95,7 @@
                 <Button x:Name="FocusPauseButton" Content="暂停 AI" Click="ToggleAiPause" Visibility="Collapsed"
                         MinHeight="30" Padding="9,4" Margin="0,0,6,0" VerticalAlignment="Center"/>
                 <Button x:Name="FocusPreviewButton" Content="专注预览" Click="ToggleFocusPreview" MinHeight="30" Padding="9,4"
-                        Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="隐藏导航栏，扩大分身画面"/>
+                        Margin="0,0,6,0" VerticalAlignment="Center" ToolTip="隐藏导航栏并置顶，AI 操作时不自动最小化"/>
                 <Button x:Name="McpButton" Click="CopyMcp" VerticalAlignment="Center" MinHeight="30" Padding="9,4" ToolTip="复制当前安装的 MCP 连接配置"
                         AutomationProperties.Name="复制 MCP 配置">
                     <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8C8;" Style="{StaticResource Icon}" Margin="0,0,7,0"/><TextBlock Text="复制 MCP 配置"/></StackPanel>
@@ -211,6 +211,12 @@
                                 <TextBlock x:Name="VisionOutput" Style="{StaticResource Secondary}" Margin="0,0,0,8"/>
                                 <CheckBox x:Name="McpInput" Style="{StaticResource Switch}" Content="允许 AI 向分身前台窗口发送键鼠"
                                           Checked="SetMcpInput" Unchecked="SetMcpInput"/>
+                                <CheckBox x:Name="MonitorAudio" Style="{StaticResource Switch}" Content="允许 AI 监听分身播放声音" Margin="0,8,0,4"
+                                          Checked="ChangeAudioMonitor" Unchecked="ChangeAudioMonitor"/>
+                                <WrapPanel>
+                                    <TextBlock x:Name="AudioActivity" VerticalAlignment="Center" Style="{StaticResource Secondary}" Margin="0,0,8,0"/>
+                                    <Button Content="停止并清空" Style="{StaticResource Quiet}" Click="StopAudio"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
                     </Grid>

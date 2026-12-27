@@ -5,6 +5,18 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if (args is ["--focus-preview"])
+{
+    await PreviewTests.Run();
+    return;
+}
+
+if (args is ["--code-preview", var codeEvidence])
+{
+    await PreviewTests.Run(Path.GetFullPath(codeEvidence));
+    return;
+}
+
 if (args is ["--viewer", var nodeScript])
 {
     await ViewerSmoke.Run(Path.GetFullPath(nodeScript));
@@ -71,16 +83,58 @@ Check(AutomationJournal.PreviewWorthy("cage_input", previewArgs) &&
       !AutomationJournal.PreviewWorthy("cage_ui", JsonSerializer.SerializeToElement(new { action = "observe" }, Store.Wire)),
     "auto-minimize signal is limited to mutating operations");
 
-Check(McpCatalog.Entries.Length == 54 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 54 &&
-      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 54 canonical entries with titles/purposes");
+Check(McpCatalog.Entries.Length == 66 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 66 &&
+      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 66 canonical entries with titles/purposes");
+await GestureTests.Run(Check, Reject);
+var sessionSnapshot = JsonSerializer.SerializeToElement(new { active=true, lease=new {worker="a"}, pending=new[]{new {worker="b"}}, actors=new[]{new {id="c"}} });
+Check(CodeDeskPage.LeaseStatus(sessionSnapshot,"a")=="持有中" && CodeDeskPage.LeaseStatus(sessionSnapshot,"b")=="排队中" &&
+      CodeDeskPage.LeaseStatus(sessionSnapshot,"c")=="在线" && CodeDeskPage.LeaseStatus(sessionSnapshot,"d")=="离线" &&
+      CodeDeskPage.LeaseStatus(default,"d")=="未连接", "one collaboration lease snapshot drives session labels");
 Check(McpCatalog.ResolveAlias("ugc_assets") == "cage_ugc_assets" && McpCatalog.ResolveAlias("ugc_inspect") == "cage_ugc_inspect",
     "legacy UGC tool names resolve to canonical cage_ugc_* names");
 var toolCatalogResult = await Mcp.Call(JsonSerializer.SerializeToElement(new { name = "cage_tool_catalog", arguments = new { } }, Store.Wire),
     new Settings(), false, null, CancellationToken.None);
 Check(toolCatalogResult.Text.Contains("cage_genshin_open") && toolCatalogResult.Text.Contains("cage_miliastra_open") &&
-      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":54"),
-    "cage_tool_catalog exposes all 54 tools with usage");
+      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":66"),
+    "cage_tool_catalog exposes all 66 tools with usage");
 
+// Clone sound remains memory-only and frame offsets remain exact across chunked reads.
+Check(!new Settings().AudioMonitor && !new Settings().Audio, "audio off before local consent");
+Check(McpCatalog.Entries.Count(t => CloneAudio.IsTool(t.Name)) == 6, "all clone audio tools registered");
+var tone = Enumerable.Range(0,9600).Select(i=>(short)(Math.Sin(i*823*2*Math.PI/48000)*9000)).ToArray();
+Check(CloneAudio.TonePresent(tone) && !CloneAudio.TonePresent(new short[4800]) &&
+    !CloneAudio.TonePresent(Enumerable.Range(0,9600).Select(i=>(short)(Math.Sin(i*440*2*Math.PI/48000)*9000)).ToArray()),
+    "self-test distinguishes calibration signal from other sounds");
+var wave = CloneAudio.Wave(tone);
+Check(wave.AsSpan(0,4).SequenceEqual("RIFF"u8) && wave.AsSpan(8,4).SequenceEqual("WAVE"u8) &&
+    BitConverter.ToInt32(wave,4)==wave.Length-8 && BitConverter.ToInt32(wave,24)==48000 &&
+    BitConverter.ToInt32(wave,40)==tone.Length*2 && wave.Length==tone.Length*2+44, "WAV header is PCM 48 kHz mono");
+var track = new CloneAudio.Samples(200);
+track.Write(tone,9600,0);
+var piece = track.Slice(4800,9600,true,false,false,null,"test");
+Check(Convert.FromBase64String(piece.Audio!).AsSpan(44).SequenceEqual(wave.AsSpan(44+9600)) &&
+    piece.Text.Contains("\"next\":9600") && !piece.Text.Contains("UklGR"), "WAV chunk boundaries and exact next offset");
+Check(track.Slice(0,4800,false,false,false,null,null).Audio==null,"metrics-only does not carry audio");
+Reject(()=>track.Write(tone,1,0),"CG113","sample capacity enforced");
+Reject(()=>track.Slice(-1,20,true,false,false,null,null),"CG113","negative offset rejected");
+track.Clear();
+Check(track.Count==0 && track.Slice(0,48,true,false,false,null,null).Audio==null,"audio stop clears captured material");
+track.Write(new short[]{ short.MinValue,short.MaxValue },2,1);
+Check(track.Slice(0,10,false,true,false,1,"test").Text.Contains("\"peak\":32768"),"full-scale signed PCM");
+track.Clear();
+track.Write(new short[]{-1,0,1,0},4,0);
+Check(track.Slice(0,4,false,true,false,1,"test").Text.Contains("\"silent\""),"one-bit conversion noise is silent");
+track.Clear();
+Check(track.Slice(0,4,false,false,false,1,"test").Text.Contains("\"noPackets\""),"no packets is not silence");
+var invalidDuration=JsonSerializer.SerializeToElement(new { durationMs=-3, pid="1" });
+Reject(()=>CloneAudio.Number(invalidDuration,"durationMs",500,100,10000),"CG113","no unlimited duration");
+Reject(()=>CloneAudio.Number(invalidDuration,"pid",0,1,int.MaxValue),"CG113","malformed pid cannot widen target");
+var audioReply = JsonSerializer.Deserialize<ToolResult>(JsonSerializer.Serialize(piece,Store.Wire),Store.Wire);
+Check(audioReply?.Audio==piece.Audio && audioReply?.Image==null && audioReply?.Succeeded==true, "typed audio survives wire");
+
+Check(DesktopProtection.Recheck.Value == null && !CloneAudio.Listening,"no implicit audio collection");
+if (Sessions.Current == Sessions.Console)
+    Reject(()=>CloneAudio.Run("cage_audio_status",default,"test",0,default).GetAwaiter().GetResult(),"CG101","console audio is never selected");
 var clock = new ManualClock();
 var policy = new TeamOptions(true, false, TeamOptions.Token(),
     new() { ["worker_a"] = TeamOptions.Token(), ["worker_b"] = TeamOptions.Token() }, Guid.NewGuid().ToString("N"));
@@ -187,11 +241,13 @@ var bulletin = Model(SharedWork.Run(b, Args(new { action = "poll", after = post.
 Check(bulletin.GetProperty("messages")[0].GetProperty("kind").GetString() == "handoff", "directed shared handoff reaches worker");
 Check(StartupGuard.Matches("QuarkUpdaterTaskUser1.0", "QuarkUpdaterTaskUser*") &&
     !StartupGuard.Matches("Explorer", "QuarkUpdaterTaskUser*"), "startup rules have bounded prefix matching");
-Check(InputMethodGuard.IsSogou("SogouImeBroker", @"C:\Windows\SysWOW64\IME\SogouPY\SogouImeBroker.exe") &&
+string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+string programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+Check(InputMethodGuard.IsSogou("SogouImeBroker", Path.Combine(windows, @"SysWOW64\IME\SogouPY\SogouImeBroker.exe")) &&
     InputMethodGuard.IsSogou("SGTool", null) && InputMethodGuard.IsSogou("SOGOUSmartAssistant", null) &&
-    InputMethodGuard.IsSogou("unknown", @"C:\Program Files (x86)\SogouInput\16.10.0.6125\SogouCloud.exe") &&
-    !InputMethodGuard.IsSogou("TextInputHost", @"C:\Windows\System32\TextInputHost.exe") &&
-    !InputMethodGuard.IsSogou("ctfmon", @"C:\Windows\System32\ctfmon.exe") && !InputMethodGuard.IsSogou("msedge", null),
+    InputMethodGuard.IsSogou("unknown", Path.Combine(programs, @"SogouInput\16.10.0.6125\SogouCloud.exe")) &&
+    !InputMethodGuard.IsSogou("TextInputHost", Path.Combine(windows, @"System32\TextInputHost.exe")) &&
+    !InputMethodGuard.IsSogou("ctfmon", Path.Combine(windows, @"System32\ctfmon.exe")) && !InputMethodGuard.IsSogou("msedge", null),
     "input method guard targets only Sogou components");
 Check(InputMethodGuard.InScope(3, 3) && !InputMethodGuard.InScope(3, 1) && !InputMethodGuard.InScope((int)Sessions.Console, (int)Sessions.Console),
     "input method guard is limited to its own work session");

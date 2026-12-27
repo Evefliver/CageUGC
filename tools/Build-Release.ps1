@@ -47,8 +47,32 @@ Write-Host ('Running: dotnet ' + ($publishArgs -join ' '))
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
+# WebView2 XML files are IDE reference manuals, not dependencies of the self-contained desktop app.
+foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
+    $reference = Join-Path $stageDir "Microsoft.Web.WebView2.$assembly.xml"
+    if (Test-Path -LiteralPath $reference -PathType Leaf) { Remove-Item -LiteralPath $reference }
+}
+
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-Copy-Item (Join-Path $repoRoot 'docs\DESKTOP-0.8.0.md') -Destination (Join-Path $stageDir 'README.md') -Force
+$desktopGuide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-0.8.0.md'))
+$quickLinks = "# CageUGC $version Windows x64`n`n[Code workspace](CODE-1.1.0.md) | [MCP input and focused preview](INPUT-1.1.0.md) | [MCP audio](AUDIO-0.8.1.md)`n`n"
+[IO.File]::WriteAllText((Join-Path $stageDir 'README.md'), $quickLinks + $desktopGuide, [Text.UTF8Encoding]::new($false))
+Copy-Item (Join-Path $repoRoot 'docs\INPUT-1.1.0.md') -Destination $stageDir
+Copy-Item (Join-Path $repoRoot 'docs\CODE-1.1.0.md') -Destination $stageDir
+# Preserve the upstream archive intact. Only the opt-in code workspace extracts it.
+$archiveName = 't3-0.1.18-win32-x64.zip'
+$t3Hash = 'BEB0551CC980EA54C04901D3F4266510EFA307D27B03FD7F8048A7A41784D26E'
+$componentDir = Join-Path $stageDir 'components'
+New-Item -ItemType Directory -Path $componentDir | Out-Null
+$archive = Join-Path $componentDir $archiveName
+$cache = if ($env:CAGE_T3_ARCHIVE) { $env:CAGE_T3_ARCHIVE } else { Join-Path $repoRoot "artifacts\t3-110\$archiveName" }
+if (Test-Path -LiteralPath $cache) {
+    Copy-Item -LiteralPath $cache -Destination $archive
+} else {
+    Invoke-WebRequest -Uri "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/$archiveName" -OutFile $archive -MaximumRetryCount 2
+}
+if ((Get-FileHash -LiteralPath $archive).Hash -ne $t3Hash) { throw 'T3 Code SHA-256 mismatch' }
+Copy-Item (Join-Path $repoRoot 'docs\AUDIO-0.8.1.md') -Destination $stageDir
 $stageTools = Join-Path $stageDir 'tools'
 New-Item -ItemType Directory -Force -Path $stageTools | Out-Null
 Copy-Item (Join-Path $repoRoot 'tools\mcp-scripts\basic-ops.cjs') -Destination $stageTools -Force
@@ -67,7 +91,9 @@ if ($forbiddenFiles.Count -gt 0) { throw "Refusing to package local settings or 
 
 $required = @(
     'CageUGC.exe', 'CageUGC.Ocr.exe', 'QxWindowCapture.dll', 'Workflows.json',
-    'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
+    'README.md', 'INPUT-1.1.0.md', 'AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
+    'CODE-1.1.0.md', 'components\t3-0.1.18-win32-x64.zip', 'licenses\T3-Code-MIT.txt',
+    'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll',
     'CageUGC-Start.cmd', 'CageUGC-Workspace.cmd',
     'tools\basic-ops.cjs', 'tools\mcp-client.cjs',
     'licenses\GPL-3.0.txt', 'licenses\DOTNET-LICENSE.txt', 'licenses\DOTNET-ThirdPartyNotices.txt'

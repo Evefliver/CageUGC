@@ -92,7 +92,11 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
                     if (request.Version != DeskProtocol.Version || !Guid.TryParseExact(request.Id, "N", out _) ||
                         request.Actor is null || request.Call.ValueKind != JsonValueKind.Object)
                         throw new CageException("CG810", "协作协议版本、请求编号或请求体无效。");
-                    result = await Dispatch(request, execution.Token).ConfigureAwait(false);
+                    int callerPid = 0;
+                    if (Mcp.Str(request.Call,"name") == "cage_audio_start" &&
+                        (!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out callerPid) || callerPid<=0))
+                        throw new CageException("CG362","无法核实音频客户端。");
+                    result = await Dispatch(request, callerPid, execution.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!disconnected.IsCancellationRequested)
                 { result = ToolResult.Error(new CageException("CG110", "分身操作达到执行时限。请先查看当前页面，再决定是否继续。")); }
@@ -134,7 +138,7 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         catch (IOException) { await lifetime.CancelAsync().ConfigureAwait(false); }
     }
 
-    private async Task<ToolResult> Dispatch(DeskRequest request, CancellationToken token)
+    private async Task<ToolResult> Dispatch(DeskRequest request, int callerPid, CancellationToken token)
     {
         if (!viewer)
         {
@@ -160,8 +164,9 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
             return ToolResult.From(team.Execute(options, request.Actor, args));
         }
 
-        bool observing = name == "cage_desktop_watch";
-        bool desktop = name is "cage_desktop_watch" or "cage_desktop_action" or "cage_ui" or "cage_windows" or "cage_window_view" or "cage_window_capture" or "cage_screenshot" or "cage_ocr" or "cage_input" or
+        bool audio = CloneAudio.IsTool(name);
+        bool observing = audio || name == "cage_desktop_watch";
+        bool desktop = audio || InputGesture.ToolAction(name) != null || name is "cage_desktop_watch" or "cage_desktop_action" or "cage_ui" or "cage_windows" or "cage_window_view" or "cage_window_capture" or "cage_screenshot" or "cage_ocr" or "cage_input" or
             "cage_launch" or "cage_window_layout" or "cage_window_switch" or "cage_capture_start" or "cage_capture_open" or "cage_input_mode" or
             "cage_anchor_save" or "cage_anchor_list" or "cage_anchor_delete" or "cage_page_state" or "cage_page_wait" or
             "cage_flow_run" or "cage_workflow_list" or "cage_workflow_run" or "cage_genshin_state" or "cage_genshin_open" or
@@ -190,6 +195,8 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
             };
         try
         {
+            if (audio)
+                return await CloneAudio.Run(name,args,request.Actor.Instance,callerPid,operation.Token).ConfigureAwait(false);
             return name switch
             {
                 "cage_shared" => ToolResult.From(SharedWork.Run(request.Actor, args)),
@@ -253,6 +260,8 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         else _ = service.ContinueWith(task => { _ = task.Exception; stop.Dispose(); }, TaskScheduler.Default);
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetNamedPipeClientProcessId(SafePipeHandle handle, out int pid);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle handle, out uint pid);
     [DllImport("kernel32.dll", SetLastError = true)]

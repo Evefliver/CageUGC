@@ -3,11 +3,11 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)][string]$Sha256,
-    [string]$RegCount = '71',
+    [string]$RegCount = '142',
     [string]$OcrNote = 'en-US OCR verified',
-    [string]$McpCount = '6',
-    [string]$PackageVersion = '0.8.0',
-    [string]$InformationalVersion = '0.8.0+20261223.1',
+    [string]$McpCount = '8',
+    [string]$PackageVersion = '1.1.0',
+    [string]$InformationalVersion = '1.1.0+20261227.2',
     [Parameter(Mandatory = $true)][string]$OutputPath
 )
 
@@ -17,7 +17,9 @@ $ErrorActionPreference = 'Stop'
 $template = @'
 ## CageUGC __VER__（InformationalVersion `__INFOVER__`）
 
-面向 Windows x64 分身桌面的独立工作台：隔离 RDP 子会话、实时画面预览、UIA / Windows Graphics Capture / OCR、原神千星奇域导航与本地 stdio MCP（54 个规范工具）。
+多 AI 协作统一接入 T3 Code，支持切换会话和模型、租约调度、分身音频、键鼠同步和专注预览。
+
+面向 Windows x64 分身桌面的独立工作台，隔离 RDP 子会话、实时画面预览、UIA / Windows Graphics Capture / OCR、原神千星奇域导航与本地 stdio MCP（66 个规范工具）。
 
 ### 下载与校验
 
@@ -37,7 +39,7 @@ __SHA256__
 ### 隐私与使用声明（请先阅读）
 
 - 压缩包由全新的隔离 staging 目录打包，已通过仓库卫生门禁检查：**不含** `Data/`、`settings.json`、抓包文件、个人绝对路径配置或本机账号数据。
-- 解压运行后，配置、日志、截图、文件交换和抓包数据只会写入**你解压目录下的 `Data/`**。
+- 解压运行后，CageUGC 的工作台数据保存在 `Data/`。外部模型、项目、Git 和终端各自使用对应的目录与配置。
 - 使用前请阅读包内 `使用声明.md`（源码内对应 `src/CageUGC/Assets/USAGE-NOTICE.md`）：自动化操作可能触碰游戏与账号存档，请仅在获得授权的测试/隔离环境中使用，自行承担平台规则与数据风险。
 
 ### 自动验证摘要（GitHub 托管 `windows-latest`）
