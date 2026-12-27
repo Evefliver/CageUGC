@@ -86,6 +86,7 @@ Check(AutomationJournal.PreviewWorthy("cage_input", previewArgs) &&
 Check(McpCatalog.Entries.Length == 66 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 66 &&
       McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 66 canonical entries with titles/purposes");
 await GestureTests.Run(Check, Reject);
+ReleaseUpdateTests.Run(Check);
 var sessionSnapshot = JsonSerializer.SerializeToElement(new { active=true, lease=new {worker="a"}, pending=new[]{new {worker="b"}}, actors=new[]{new {id="c"}} });
 Check(CodeDeskPage.LeaseStatus(sessionSnapshot,"a")=="持有中" && CodeDeskPage.LeaseStatus(sessionSnapshot,"b")=="排队中" &&
       CodeDeskPage.LeaseStatus(sessionSnapshot,"c")=="在线" && CodeDeskPage.LeaseStatus(sessionSnapshot,"d")=="离线" &&

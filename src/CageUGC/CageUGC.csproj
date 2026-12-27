@@ -12,7 +12,7 @@
     <ApplicationIcon>Assets\CageUGC.ico</ApplicationIcon>
     <Version>1.1.0</Version>
     <FileVersion>1.1.0.1227</FileVersion>
-    <InformationalVersion>1.1.0+20261227.2</InformationalVersion>
+    <InformationalVersion>1.1.0+20261227.3</InformationalVersion>
     <Authors>Evefliver</Authors>
     <Copyright>Copyright (c) 2026 Evefliver</Copyright>
     <Description>面向 Windows x64 子会话的分身桌面与自动化工作台</Description>

@@ -17,6 +17,8 @@ internal static class Program
     {
         try
         {
+            if (args is ["--install-update", var root, var existingPid] && int.TryParse(existingPid, out int parentId) && parentId > 0)
+                return ReleaseUpdate.Install(Path.GetFullPath(root), parentId);
             if (args is ["mcp", "--session", var target] && int.TryParse(target, out int session) && session > 0)
                 return Mcp.Run(session).GetAwaiter().GetResult();
             if (args is ["mcp", "--auto"]) return Mcp.Run(null).GetAwaiter().GetResult();
@@ -67,7 +69,9 @@ internal static class Program
             var main = new MainWindow(worker, oneClick, migrate, quiet || minimized);
             app.MainWindow = main;
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
-            return app.Run(main);
+            int exit = app.Run(main);
+            if (main.UpdatePayload is { } payload) ReleaseUpdate.LaunchInstaller(payload);
+            return exit;
         }
         catch (Exception exception)
         {

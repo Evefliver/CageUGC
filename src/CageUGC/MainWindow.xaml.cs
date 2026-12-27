@@ -55,6 +55,8 @@ public partial class MainWindow : Window
     private ProcessManagerWindow? processManager;
     private Window? pageWindow;
     private bool focusedPreview;
+    private ReleaseUpdate.Release? availableRelease;
+    internal string? UpdatePayload { get; private set; }
     private CodeDeskPage? codePage;
     private bool takingControl;
 
@@ -114,6 +116,7 @@ public partial class MainWindow : Window
     {
         if (worker)
         {
+            UpdateButton.Visibility = Visibility.Collapsed;
             FocusPreviewButton.Visibility = Visibility.Collapsed;
             ModeTitle.Text = "分身工作台";
             HomeLabel.Text = "工作台";
@@ -154,6 +157,7 @@ public partial class MainWindow : Window
             McpButton.IsEnabled = true;
             service = new SessionPipe(HandleViewerMcp, viewer: true);
             service.Start();
+            _ = CheckUpdate(false);
             if (migrate is int existing)
             {
                 _ = Dispatcher.BeginInvoke(() => MigrateWorkspace(existing));
@@ -1282,6 +1286,51 @@ public partial class MainWindow : Window
         if (dialog.Content is not FrameworkElement content) return;
         dialog.Content = null;
         ShowPageContent(dialog.Title, content, dialog, nav);
+    }
+
+    private async void CheckUpdateClicked(object sender, RoutedEventArgs e) => await CheckUpdate(true);
+
+    private async Task CheckUpdate(bool interactive)
+    {
+        if (!UpdateButton.IsEnabled || closing) return;
+        UpdateButton.IsEnabled = false;
+        try
+        {
+            if (interactive || availableRelease == null)
+                availableRelease = await ReleaseUpdate.Check(close.Token);
+            if (closing) return;
+            UpdateLabel.Text = availableRelease is { } update ? $"更新至 {update.Version}" : "软件更新";
+            if (!interactive) return;
+            if (availableRelease is not { } release)
+            {
+                Ui.Alert(this, "软件更新", $"当前版本为 {Program.Version}，没有更新的稳定版。");
+                return;
+            }
+            if (codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId))
+            {
+                Ui.Alert(this, "软件更新", "请先保存工作并退出分身、AI 会话和同一安装目录里的 MCP 连接，然后更新。");
+                return;
+            }
+            if (!Ui.Confirm(this, "安装软件更新", $"从 GitHub 下载 CageUGC {release.Version}。校验成功后关闭并重新打开工作台，本机数据保留。", "下载并安装", "稍后")) return;
+            UpdateLabel.Text = "正在下载…";
+            string payload = await ReleaseUpdate.Stage(release, close.Token);
+            if (closing) return;
+            if (codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId))
+                throw new IOException("有会话在下载期间启动。请保存并关闭占用后重试。");
+            UpdatePayload = payload;
+            Close();
+            if (!closing) UpdatePayload = null;
+        }
+        catch (OperationCanceledException) when (close.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (interactive && !closing) Ui.Alert(this, "软件更新失败", error.Message, AlertKind.Warning);
+        }
+        finally
+        {
+            UpdateButton.IsEnabled = true;
+            UpdateLabel.Text = availableRelease is { } release ? $"更新至 {release.Version}" : "软件更新";
+        }
     }
 
     private void OpenSettings(object sender, RoutedEventArgs e)

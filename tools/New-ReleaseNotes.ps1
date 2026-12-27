@@ -53,7 +53,7 @@ $Sha256
 
 - 从源码用 MSVC 编译 ``QxWindowCapture.dll``，核对包内 DLL 哈希与源码构建产物一致，同时生成 OCR 助手 ``CageUGC.Ocr.exe``。
 - 离线回归测试通过 $RegCount 项（Runner 记录：$OcrNote）。
-- 解压发布包后运行离线 MCP 冒烟测试，通过 $McpCount 项检查（含 54 个工具 schema 验证）。
+- 解压发布包后运行离线 MCP 冒烟测试，通过 $McpCount 项检查（含 66 个工具 schema 验证）。
 - 对不含 ``Data/`` 的全新解压目录运行首启 GUI 冒烟：确认使用声明窗口弹出、自动点击同意后进入主界面，并以退出码 ``0`` 正常退出。
 - 包内容隐私检查通过：压缩包内不含 ``Data/``、``settings.json``、抓包文件或本机个人路径。
 

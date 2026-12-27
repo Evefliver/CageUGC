@@ -3,7 +3,9 @@
 [![CI](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml/badge.svg)](https://github.com/Evefliver/CageUGC/actions/workflows/ci.yml)
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-CageUGC 1.1.0+20261227.2 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
+CageUGC 1.1.0+20261227.3 是面向 Windows x64 分身桌面的独立工作台。应用入口、控制通道、浏览器和数据目录使用 CageUGC 自己的配置。
+
+主窗口启动时会从本仓库的 GitHub Releases 查询稳定版。点击左栏「软件更新」可重新检查，找到新版后可在应用内下载、校验并重启安装。更新保留安装目录的 `Data/`。从尚无更新功能的旧版升级时，请下载新版 ZIP 并保留原目录的 `Data/`。
 
 - 仓库地址：<https://github.com/Evefliver/CageUGC>；预编译 Windows x64 包见 [GitHub Releases](https://github.com/Evefliver/CageUGC/releases)。
 - 许可证：主体采用 **MIT + NO CLAUDE（MITNC-1.0）**（`LicenseRef-MITNC-1.0`）——对其他主体给予 MIT 式授权，明确排除 Anthropic 及其关联方/代理/Claude 与爬虫等系统。该许可证属于**源码可用（source-available）**而非 OSI 认证开源许可证，详见下文[许可证与第三方组件](#许可证与第三方组件)。

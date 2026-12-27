@@ -29,6 +29,13 @@
                         </StackPanel>
                     </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,5,0,0">
+                    <Button x:Name="UpdateButton" Style="{StaticResource Nav}" Click="CheckUpdateClicked"
+                            AutomationProperties.Name="软件更新" ToolTip="从 CageUGC 的 GitHub Releases 检查稳定版">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72C;" Style="{StaticResource NavGlyph}"/>
+                            <TextBlock x:Name="UpdateLabel" Text="软件更新"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="PauseAiButton" Style="{StaticResource Nav}" Click="ToggleAiPause"
                             AutomationProperties.Name="暂停或恢复 AI" ToolTip="立即中断正在执行的分身自动操作">
                         <StackPanel Orientation="Horizontal">
