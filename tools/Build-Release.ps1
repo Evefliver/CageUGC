@@ -1,4 +1,4 @@
-# Build a clean, self-contained CageUGC Windows x64 release archive.
+﻿# Build a clean, self-contained CageUGC Windows x64 release archive.
 # Compiles QxWindowCapture.dll from source by default; never packages an existing dirty Data directory.
 # ASCII-only script for compatibility with Windows PowerShell 5.1 and pwsh 7.
 [CmdletBinding()]
@@ -117,8 +117,10 @@ if (-not $AllowPrebuiltNative) {
     }
 }
 
-# Run shared privacy and secret regex checks over staged text files
-& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'Test-PublicTree.ps1') -RepoRoot $repoRoot -TargetPath $stageDir
+# Run shared privacy and secret regex checks over staged text files (PS7 pwsh or built-in Windows PowerShell 5.1)
+$pwshCmd = Get-Command pwsh -ErrorAction SilentlyContinue
+$psExe = if ($pwshCmd) { $pwshCmd.Source } else { 'powershell.exe' }
+& $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-PublicTree.ps1') -RepoRoot $repoRoot -TargetPath $stageDir
 if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene check failed on staged release directory' }
 
 $zipPath = Join-Path $OutputRoot ($packageName + '.zip')

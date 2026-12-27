@@ -1,4 +1,4 @@
-# Scan files for personal paths, account IDs, machine names, tokens and forbidden artifacts.
+﻿# Scan files for personal paths, account IDs, machine names, tokens and forbidden artifacts.
 # ASCII-only so it runs reliably under Windows PowerShell 5.1 and pwsh 7.
 [CmdletBinding()]
 param(

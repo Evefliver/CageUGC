@@ -16,8 +16,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$hostCmd = Get-Command pwsh -ErrorAction SilentlyContinue
 $psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = 'pwsh'
+$psi.FileName = if ($hostCmd) { $hostCmd.Source } else { 'powershell.exe' }
 $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $ScriptFile + '"'
 $psi.UseShellExecute = $false
 $psi.RedirectStandardInput = $true

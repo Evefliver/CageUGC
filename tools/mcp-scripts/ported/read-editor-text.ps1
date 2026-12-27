@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)][string]$ImagePath,
     [Parameter(Mandatory = $true)][int]$Left,
     [Parameter(Mandatory = $true)][int]$Top,
