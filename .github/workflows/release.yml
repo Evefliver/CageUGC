@@ -2,8 +2,6 @@ name: Release
 
 on:
   push:
-    branches: [main]
-    paths: [.github/release-version.txt]
     tags:
       - 'v*'
   workflow_dispatch:
@@ -30,29 +28,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Read requested release from main
-        if: github.event_name == 'push' && github.ref_type == 'branch'
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
       - name: Resolve release tag
         id: resolve-tag
         shell: pwsh
-        env:
-          INPUT_TAG: ${{ inputs.tag }}
         run: |
-          $tag = if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch') { $env:INPUT_TAG } elseif ($env:GITHUB_REF_TYPE -eq 'branch') {
-            (Get-Content .github/release-version.txt -Raw).Trim()
-          } else { $env:GITHUB_REF_NAME }
+          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
           if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag '$tag' must match vX.Y.Z" }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $source = if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'branch') { $env:GITHUB_SHA } else { $tag }
-          "source=$source" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Checkout tag
         uses: actions/checkout@v4
         with:
-          ref: ${{ steps.resolve-tag.outputs.source }}
+          ref: ${{ steps.resolve-tag.outputs.tag }}
           fetch-depth: 1
           persist-credentials: true
 
@@ -212,7 +200,6 @@ jobs:
             $tag = $env:RELEASE_TAG
             [xml]$projXml = Get-Content (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\CageUGC.csproj') -Raw -Encoding UTF8
             $version = ([string](($projXml.Project.PropertyGroup | Where-Object { $_.Version } | Select-Object -First 1)).Version).Trim()
-            if ($tag -ne "v$version") { throw "Requested tag $tag does not match package version $version" }
             $zip = Join-Path $env:GITHUB_WORKSPACE ("artifacts\release\CageUGC-" + $version + "-win-x64.zip")
             $shaFile = "$zip.sha256"
             if (-not (Test-Path -LiteralPath $zip)) { throw "Built zip missing: $zip" }
@@ -227,11 +214,7 @@ jobs:
             $exists = ($LASTEXITCODE -eq 0)
             $ErrorActionPreference = 'Stop'
 
-            if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:GITHUB_REF_TYPE -eq 'branch') {
-              if ($exists -or (git ls-remote --tags origin "refs/tags/$tag")) { throw "Version $tag has already been tagged or released" }
-              & gh release create $tag $zip $shaFile --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --latest --target $env:GITHUB_SHA
-              if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-            } elseif ($exists) {
+            if ($exists) {
               & gh release upload $tag $zip $shaFile --repo "${{ github.repository }}" --clobber
               if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
               & gh release edit $tag --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --draft=false --prerelease=false --latest
