@@ -24,7 +24,7 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
     };
 
     internal static bool Supports(string action) =>
-        action is "keyhold" or "combo" or "longpress" or "drag" or "longdrag" or "doubleclick" or "middleclick";
+        action is "keyhold" or "combo" or "look" or "longpress" or "drag" or "longdrag" or "doubleclick" or "middleclick";
 
     internal static InputGesture Parse(string action, JsonElement args, Rectangle? area = null)
     {
@@ -51,12 +51,14 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
         if (!Supports(action)) throw Invalid("不支持的手势。");
         bool drag = action is "drag" or "longdrag";
         bool click = action is "doubleclick" or "middleclick";
-        bool combo = action == "combo";
+        bool combo = action is "combo" or "look";
+        if (action == "look" && (!(Has("dx") || Has("dy")) || Has("value") || Has("tap") || Has("button")))
+            throw Invalid("look 仅使用 dx、dy 和可选的 durationMs。");
         if ((!drag && (Has("holdMs") || Has("releaseDelayMs"))) ||
             (!drag && !combo && (Has("toX") || Has("toY") || Has("toPoint"))) ||
             (!combo && (Has("tap") || Has("tapDelayMs") || Has("tapDurationMs") || Has("mouseDelayMs") || Has("mouseDurationMs") || Has("dx") || Has("dy"))) ||
             (click && Has("durationMs"))) throw Invalid("该动作不支持这些时长或终点参数。");
-        int duration = click ? 0 : Time("durationMs", drag ? 350 : 600, 1);
+        int duration = click ? 0 : Time("durationMs", drag ? 350 : action == "look" ? 120 : 600, 1);
         if (action == "keyhold")
         {
             Keys[] chord = KeyboardKeys.Parse(Mcp.Str(args, "value") ?? "");
@@ -73,7 +75,7 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
         if (combo)
         {
             if (Has("keys") || Has("modifiers")) throw Invalid("combo 的全部持续按键请写入 value。");
-            var held = KeyboardKeys.Parse(Mcp.Str(args, "value") ?? "");
+            var held = action == "look" ? Array.Empty<Keys>() : KeyboardKeys.Parse(Mcp.Str(args, "value") ?? "");
             var pulses = new List<Pulse>();
             void Schedule(string prefix, Keys[] keys)
             {
@@ -95,7 +97,7 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
             Point? relative = null;
             if (Has("dx") || Has("dy"))
             {
-                if (area != null || start != null || end != null) throw Invalid("相对移动仅用于分身像素工具，不能与绝对坐标混用。");
+                if (start != null || end != null || Has("x") || Has("y") || Has("toX") || Has("toY")) throw Invalid("相对移动不能与绝对坐标混用。");
                 int dx = Has("dx") ? Number("dx") : 0, dy = Has("dy") ? Number("dy") : 0;
                 if (dx is < -4096 or > 4096 || dy is < -4096 or > 4096 || (dx == 0 && dy == 0))
                     throw Invalid("dx、dy 须为 -4096 至 4096 的整数，不能同时为零。");
@@ -176,7 +178,7 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
                         moves++;
                     }
                 }
-                Check(current);
+                else Check(current);
                 while (next < boundaries.Length && boundaries[next].At <= elapsed)
                 {
                     var edge = boundaries[next++];
@@ -208,7 +210,16 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
             Check(Start);
             foreach (var key in KeysToHold) Press(key);
             if (Button != Keys.None) Press(Button);
-            if (Action == "combo") await RunCombo().ConfigureAwait(false);
+            if (LiveDrive.Current.Value is { } drive && Action is "keyhold" or "combo" or "look")
+            {
+                await drive.Run(this, () => Check(null), Press, key => Release(key), d =>
+                {
+                    moveRelative!(d);
+                    sent++;
+                    moves++;
+                }, stop).ConfigureAwait(false);
+            }
+            else if (Action is "combo" or "look") await RunCombo().ConfigureAwait(false);
             else await Wait(HoldMs, Start).ConfigureAwait(false);
             if (Action == "doubleclick")
             {
@@ -235,6 +246,12 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
                 await Wait(ReleaseDelayMs, to).ConfigureAwait(false);
             }
         }
+        catch (CageException error) when (sent > 0)
+        {
+            // For example, Enter can close a file dialog before key-up.
+            error.InputStarted = true;
+            throw;
+        }
         finally
         {
             // Do not use the cancelled token, lost focus or revoked permission to gate cleanup.
@@ -248,7 +265,11 @@ internal sealed record InputGesture(string Action, Keys[] KeysToHold, Keys Butto
                     catch (CageException error) { failure = error; down.RemoveAt(down.Count - 1); }
                 }
             }
-            if (failure != null) throw failure;
+            if (failure != null)
+            {
+                failure.InputStarted = true;
+                throw failure;
+            }
         }
         return new { window, action = Action, sent, moves, x = Start?.X, y = Start?.Y, toX = End?.X, toY = End?.Y,
             dx = Relative?.X, dy = Relative?.Y, holdMs = HoldMs, moveMs = DurationMs, releaseDelayMs = ReleaseDelayMs, tookMs = clock.ElapsedMilliseconds };

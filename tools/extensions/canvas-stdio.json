@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "canvas-stdio": {
+      "command": "node",
+      "args": [
+        "canvas-helper.cjs"
+      ]
+    }
+  }
+}

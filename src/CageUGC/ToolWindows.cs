@@ -84,7 +84,7 @@ internal static class ToolWindows
         actions.AddRange([send, save, SettingsWindow.Action(tools, "刷新", Refresh)]);
         table.SelectionChanged += (_, _) => save.IsEnabled = !busy && table.SelectedItem is Received;
         save.IsEnabled = false;
-        Refresh();
+        page.IsVisibleChanged += (_, _) => { if (page.IsVisible && !busy) Refresh(); };
         Present(dialog);
     }
 

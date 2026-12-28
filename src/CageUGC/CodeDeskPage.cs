@@ -8,7 +8,7 @@ using Microsoft.Web.WebView2.Wpf;
 
 namespace CageUGC;
 
-internal sealed class CodeDeskPage : DockPanel, IDisposable
+internal sealed partial class CodeDeskPage : DockPanel, IDisposable
 {
     private readonly CodeDesk desk = new();
     private readonly CancellationTokenSource lifetime = new();
@@ -19,6 +19,9 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
     private readonly TextBlock hint = Ui.Info();
     private readonly TextBox path, draft;
     private readonly StackPanel pathPicker = new();
+    private readonly StackPanel management=new();
+    private readonly TextBlock gettingStarted=Description("选择任务目录后连接 AI，即可管理会话和切换模型。通过 MCP 自动配置会话仍属实验性功能。只用看板和共享工作区时无需连接。");
+    private readonly TextBlock usage=Description("发送给模型可能产生用量。共享交接只写入本机收件箱。");
     private readonly ComboBox workers = new();
     private readonly ComboBox provider = new() { IsEditable = true };
     private readonly ComboBox model = new() { IsEditable = true };
@@ -31,8 +34,14 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
     private WebView2? browser;
     private bool busy;
     private string? pendingWorker;
-    internal Action? OpenAccess;
-    internal Action<string?>? OpenLease;
+    private readonly Border assistantHost=new() {Visibility=Visibility.Collapsed,Margin=new(0,0,0,8)};
+    private readonly Button assistantToggle;
+    internal void ShowAssistant(FrameworkElement? commands)
+    {
+        assistantHost.Child=commands;
+        assistantHost.Visibility=Visibility.Collapsed;
+        assistantToggle.Content="本机指令";
+    }
     internal bool Running => desk.Running;
     private CodeDesk.Conversation? Selected => threads.SelectedItem as CodeDesk.Conversation;
     internal CodeDeskPage(Window owner)
@@ -64,13 +73,21 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
             else { ShowClient(false); await Refresh(); }
         }));
         stop = SettingsWindow.Action(buttons, "停止", () => Run(Stop));
+        content.Children.Add(gettingStarted);
         content.Children.Add(pathPicker);
         path = SettingsWindow.Field(pathPicker, "任务目录", desk.LastPath(), folder: true);
         var row = SettingsWindow.Row(content);
         refresh = SettingsWindow.Action(row, "刷新会话", () => Run(Refresh));
         open = SettingsWindow.Action(row, "进入选中对话", () => Run(OpenSelected));
-        SettingsWindow.Action(row, "身份与许可", () => OpenAccess?.Invoke());
-        SettingsWindow.Action(row, "查看租约队列", () => OpenLease?.Invoke(workers.SelectedItem as string));
+        assistantToggle=SettingsWindow.Action(row, "本机指令", () =>
+        {
+            bool show=assistantHost.Visibility!=Visibility.Visible;
+            assistantHost.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+            assistantToggle!.Content=show?"收起指令":"本机指令";
+        });
+        assistantHost.SetResourceReference(Border.BackgroundProperty,"Canvas");
+        assistantHost.CornerRadius=new(8);
+        content.Children.Add(assistantHost);
         threads.Height = 144;
         threads.IsReadOnly = true;
         threads.SelectionMode = DataGridSelectionMode.Single;
@@ -88,8 +105,9 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         empty.Margin = new(12, 22, 12, 0);
         empty.IsHitTestVisible = false;
         list.Children.Add(empty);
-        content.Children.Add(list);
-        var (left, right) = Ui.ResponsiveColumns(content, 660, 1, 1.12);
+        content.Children.Add(management);
+        management.Children.Add(list);
+        var (left, right) = Ui.ResponsiveColumns(management, 660, 1, 1.12);
         left.Children.Add(Title("切换 AI"));
         var fields = new Grid();
         fields.ColumnDefinitions.Add(new ColumnDefinition());
@@ -124,13 +142,50 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         submit = Ui.Style(SettingsWindow.Action(send, "发送到选中会话", () => Run(() => Submit(false))), "Primary");
         newThread = SettingsWindow.Action(send, "用默认模型新建", () => Run(() => Submit(true)));
         SettingsWindow.Action(send, "从共享资料选择", () => OpenDocuments?.Invoke());
-        content.Children.Add(Description("发送给模型可能产生用量。共享交接只到本机工作 AI 的收件箱。"));
+        content.Children.Add(usage);
         Loaded += (_, _) => Run(async () =>
         {
             LoadTeam();
             if (Running) await Refresh();
+            else MatchTask();
         });
         Update();
+    }
+
+    internal string Draft => draft.Text;
+    internal (string Provider,string Model,string Worker) Preferred =>
+        (provider.Text, model.Text, workers.SelectedItem as string ?? "");
+    internal CodeDesk.Conversation[] Candidates => threads.Items.OfType<CodeDesk.Conversation>().ToArray();
+    private DispatchBoard.Route? pendingRoute;
+    private string? taskNote;
+    private bool MatchTask()
+    {
+        if (pendingRoute is not { } route || taskNote == null || draft.Text!=taskNote) return false;
+        var candidate = Candidates.Where(t=>DispatchBoard.Matches(t,route) && t.Status is not ("已归档" or "运行中"))
+            .OrderBy(t=>t.Status is "出错" or "已中断" ? 1 : 0).FirstOrDefault();
+        if (candidate != null) threads.SelectedItem = candidate;
+        if (route.Worker.Length > 0) workers.SelectedItem = route.Worker;
+        if (route.Provider.Length > 0)
+        {
+            provider.Text = route.Provider;
+            model.Text = route.Model;
+        }
+        Tell(candidate!=null?"已选中匹配的会话。请先核对草稿，尚未发送。":
+            "没有匹配的空闲会话。已填入分工信息，请先确认接入和当前会话，再切换模型。");
+        return true;
+    }
+    private static string TaskText(DispatchBoard.Card item)=>item.Title+"\n"+item.Text+"\n\n当前进度 "+item.Current.Progress+"%"+
+            (item.Current.Note.Length==0?"":"\n交接备注\n"+item.Current.Note);
+
+    internal bool LoadTask(DispatchBoard.Card item)
+    {
+        if (draft.Text.Length>0 && !Ui.Confirm(owner,"替换任务草稿","将用看板中的任务和最新交接备注替换当前草稿，尚不会发送。","替换","取消"))return false;
+        taskNote=TaskText(item);
+        draft.Text=taskNote;
+        pendingRoute=item.Current.Assignment;
+        ShowClient(false);
+        if(!MatchTask())Tell("已载入任务，尚未发送。请确认接收会话和任务内容。");
+        return true;
     }
 
     internal Action? OpenDocuments;
@@ -158,13 +213,23 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
 
     private async Task Navigate(string? route)
     {
-        if (browser?.CoreWebView2 == null) { await Connect(); return; }
+        if (browser?.CoreWebView2 == null) await Connect();
+        if(route!=null)
+        {
+            var wait=Stopwatch.StartNew();
+            while(browser?.CoreWebView2 is not { } page||!Uri.TryCreate(page.Source,UriKind.Absolute,out var here)||
+                !desk.LocalAddress(here)||here.AbsolutePath=="/pair")
+            {
+                if(wait.Elapsed>TimeSpan.FromSeconds(16))throw new CageException("CG840","连接尚未完成，请在配对后重新打开此页。");
+                await Task.Delay(120,lifetime.Token);
+            }
+        }
         ShowClient(true);
         if (route != null && desk.Origin != null)
         {
             var url = new Uri(desk.Origin, route);
             if (!desk.LocalAddress(url)) throw new CageException("CG840","会话地址无效。");
-            browser.CoreWebView2.Navigate(url.AbsoluteUri);
+            browser?.CoreWebView2?.Navigate(url.AbsoluteUri);
         }
     }
 
@@ -186,7 +251,7 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         if (Selected is not { } current) return;
         var id = workers.SelectedItem as string;
         bool unbind = current.Worker.Length > 0 && current.Worker == id;
-        if (!unbind && id == null) throw new CageException("CG802", "请先在身份与许可中添加并选择工作 AI。");
+        if (!unbind && id == null) throw new CageException("CG802", "请先在「连接与调度」中添加并选择工作 AI。");
         desk.Assign(current.Id, unbind ? null : id);
         await Refresh();
         Tell(unbind ? "已解除会话关联。" : $"已关联 {id}。桌面权限仍需有效的 MCP 身份和租约。");
@@ -222,7 +287,10 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
 
     private void Update()
     {
-        launch.Visibility = Running ? Visibility.Collapsed : Visibility.Visible;
+        gettingStarted.Visibility=launch.Visibility=Running?Visibility.Collapsed:Visibility.Visible;
+        var linked=Running?Visibility.Visible:Visibility.Collapsed;
+        management.Visibility=providers.Visibility=chat.Visibility=stop.Visibility=refresh.Visibility=open.Visibility=linked;
+        submit.Visibility=newThread.Visibility=usage.Visibility=linked;
         empty.Visibility = threads.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         pathPicker.Visibility = Running ? Visibility.Collapsed : Visibility.Visible;
         launch.IsEnabled = !busy;
@@ -258,7 +326,7 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         workers.SelectedItem = pendingWorker;
         if (draft.Text.Length == 0)
             Tell(options.Enabled ? $"已登记 {options.Workers.Count} 个工作 AI。连接后可切换会话、模型和交接对象。" :
-                "选择可信目录并连接 AI。要交接分身任务，请在「连接与保护」启用多 AI 并登记工作 AI。");
+                "选择可信目录并连接 AI。要交接分身任务，请在「连接与调度」启用多 AI 并登记工作 AI。");
     }
 
     private async Task Start()
@@ -379,6 +447,7 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         if (pendingWorker != null) workers.SelectedItem = pendingWorker;
         string? unmatched = match == null ? pendingWorker : null;
         pendingWorker = null;
+        if(MatchTask()) return;
         Tell(unmatched == null ? $"共 {list.Length} 个会话。双击进入对话，接入管理可添加或登录其他 AI。" :
             $"{unmatched} 暂无关联会话。选中目标会话和工作 AI 后点击「关联会话」。");
     }
@@ -397,6 +466,9 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
         string message = draft.Text.Trim();
         if (message.Length == 0) throw new CageException("CG840", "请先填写任务说明。");
         var thread = create ? null : Selected ?? throw new CageException("CG840", "请先选择会话。");
+        if (taskNote==draft.Text && pendingRoute is { } expected &&
+            (thread==null || !DispatchBoard.Matches(thread,expected)))
+            throw new CageException("CG840","当前会话与看板分工不符。请先切换到指定模型并核对关联的工作 AI，或在看板重新分配。");
         string target = thread == null ? "默认模型的新会话" : $"「{thread.Title}」的 {thread.Provider} / {thread.Model}";
         if (!Ui.Confirm(owner, "向 AI 发送任务", $"将草稿的全部 {message.Length} 个字符发送给{target}。模型可能操作目录 {desk.Project} 下的文件，确认不含敏感信息后再发送。",
             "发送任务", "取消", destructive: true)) return;
@@ -431,18 +503,22 @@ internal sealed class CodeDeskPage : DockPanel, IDisposable
     {
         if (Ui.Confirm(owner, "停止 AI 会话服务", "运行中的任务和终端将中断。项目与本机会话记录保留。", "停止", "继续运行", destructive: true))
         {
-            Disconnect();
-            desk.Stop();
-            knownModels.Clear();
-            provider.ItemsSource = model.ItemsSource = null;
-            provider.Text = model.Text = "";
-            threads.ItemsSource = null;
-            ShowClient(false);
-            Tell("AI 会话服务已停止。");
+            EndService();
         }
         return Task.CompletedTask;
     }
 
+    private void EndService()
+    {
+        Disconnect();
+        desk.Stop();
+        knownModels.Clear();
+        provider.ItemsSource = model.ItemsSource = null;
+        provider.Text = model.Text = "";
+        threads.ItemsSource = null;
+        ShowClient(false);
+        Tell("AI 会话服务已停止。");
+    }
     private void Disconnect()
     {
         clientPanel.Children.Clear();

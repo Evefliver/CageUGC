@@ -37,6 +37,12 @@ Copyright (c) 2026 Evefliver
 - `src/QxWindowCapture/WindowCapture.cpp`（构建生成 `QxWindowCapture.dll`）：由项目所有者提供，授权随本项目按 MITNC-1.0 分发。公开发布不再附带无源码随附的预编译二进制；MSBuild 默认调用 `tools/Build-Native.ps1` 从该源文件编译。
 - `tools/mcp-scripts/ported/` 与 `tools/mcp-scripts/` 中从维护者本人的 BetterUGC 工作区迁入的通用辅助脚本：版权归项目所有者所有，按 MITNC-1.0 分发，未抹除来源说明。
 
+### 2.4 局部中文识别（ONNX Runtime 及 PP-OCRv5）
+
+- Microsoft ONNX Runtime 1.32.0。Copyright Microsoft Corporation，见 [MIT 许可](licenses/ONNXRuntime-MIT.txt)、[第三方声明](licenses/ONNXRuntime-ThirdPartyNotices.txt)与[隐私说明](licenses/ONNXRuntime-Privacy.md)。
+- PP-OCRv5 移动版检测与识别模型由百度及相应 PaddleOCR 权利人享有权利。使用 RapidOCR 作者转换的 ONNX 版本，按 Apache-2.0 分发。CageUGC 没有改动模型。见[完整许可](licenses/RapidOCR-Apache-2.0.txt)、[模型声明](licenses/RapidOCR-MODEL-LICENSES.md)、[模型登记表](https://github.com/RapidAI/RapidOCR/blob/main/python/rapidocr/default_models.yaml)。
+- 来源为 RapidAI/RapidOCR v3.10.0 的 [det](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/det/ch_PP-OCRv5_det_mobile.onnx) 和 [rec](https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/ch_PP-OCRv5_rec_mobile.onnx)。校验值在构建脚本内。上述组件保持自己的许可。
+
 ## 3. 未随包分发的可选外部组件
 
 以下组件由使用者在本地按需自行安装或配置路径，**不包含**在 CageUGC 源码仓库和 Release 压缩包中，各自适用其上游许可证：
@@ -58,3 +64,9 @@ Copyright (c) 2026 Evefliver
 ## 5. 风险提示
 
 使用前请阅读并确认 [`src/CageUGC/Assets/USAGE-NOTICE.md`](src/CageUGC/Assets/USAGE-NOTICE.md)。软件按现状提供，不构成对平台封号风险、存档安全或第三方 AI 服务行为（例如特定 AI 客户端是否读取某许可证）的保证。
+
+## 1.2.0 独立组件
+
+- [mw_splat](https://github.com/BillGoldenWater/mw_splat/tree/72d704c673d28f2f451893669b90ff1637915185) 使用 MPL-2.0。发布包 components/mw_splat 中提供独立程序、对应版本源码 source.zip、许可文本、依赖材料 third-party.zip 和组件清单。
+- [千星沙箱模拟器](https://github.com/duduk233/miliastra-beyond-simulator) 的网页端与 MCP 在选择安装后由原项目发布渠道下载，作为独立进程运行。许可证见原项目与下载包内的 GPL 3.0 文本。独立 Node.js 运行环境保留随包的许可文件。
+- [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS) 使用本机独立安装，CageUGC 仅作本地客户端。第三方程序不随项目主体重新许可。

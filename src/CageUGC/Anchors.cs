@@ -9,6 +9,7 @@ namespace CageUGC;
 // flow runner this gives a "SkyDive"-style state machine: known page -> scripted action -> verify page.
 internal sealed class AnchorDef
 {
+    public override string ToString()=>Name;
     public string Name { get; set; } = "";
     public string File { get; set; } = "";
     public string? WindowTitle { get; set; }
@@ -31,10 +32,10 @@ internal static class Anchors
     private const int SampleW = 48, SampleH = 24;
     private static readonly Dictionary<(string Path, int W, int H), (DateTime Stamp, long Length, double[] Pixels)> Samples = new();
 
-    internal sealed record Hit(string Name, double Score, double Threshold, bool Matched, int Priority = 0);
+    internal sealed record Hit(string Name, double Score, double Threshold, bool Matched, int Priority = 0, double? CenterY = null);
     internal sealed record State(string Window, string Title, string Process, bool Foreground, bool Occluded,
         int Width, int Height, string? Page, double Score, bool Matched, int AnchorCount, IReadOnlyList<Hit> Pages,
-        long TookMs, long MatchMs, string Backend);
+        long TookMs, long MatchMs, string Backend, GameViewport? Viewport = null);
     internal sealed record WaitResult(bool Ok, bool Reached, bool TimedOut, long WaitedMs, State? State, string? CaptureError);
 
     internal static AnchorDef[] Load()
@@ -63,28 +64,42 @@ internal static class Anchors
 
     internal static async Task<object> Save(string? windowSpec, string name, double[] region, double? threshold, CancellationToken stop)
     {
+        ValidateRegion(name,region);
+        using var grab=await WindowCapture.GrabAsync(windowSpec,1280,stop,preferVisible:true);
+        return SavePicture(grab.Image,grab.Title,name,region,threshold,false);
+    }
+
+    private static string ValidateRegion(string name,double[] region)
+    {
         string clean = SafeName(name.Trim());
         if (clean.Length is < 1 or > 48 || clean != name.Trim())
             throw new CageException("CG350", "锚点名须为 1–48 位字母/数字/中文/-/_/.。");
         if (region.Length != 4 || region.Any(v => double.IsNaN(v) || v < 0 || v > 1) || region[2] <= 0 || region[3] <= 0 ||
             region[0] + region[2] > 1.0001 || region[1] + region[3] > 1.0001)
             throw new CageException("CG350", "region 必须是相对坐标 [x, y, w, h]，每项 0..1，且不越界。");
-        var grab = await WindowCapture.GrabAsync(windowSpec, 1280, stop, preferVisible: true);
-        using (grab)
+        return clean;
+    }
+    internal static object SavePicture(Bitmap image,string title,string name,double[] region,double? threshold,bool onlyNew=true)
+    {
+        string clean=ValidateRegion(name,region);
+        lock(Gate)
         {
-            int rx = (int)Math.Floor(region[0] * grab.Image.Width), ry = (int)Math.Floor(region[1] * grab.Image.Height);
-            int rw = Math.Max(8, (int)Math.Ceiling(region[2] * grab.Image.Width)), rh = Math.Max(8, (int)Math.Ceiling(region[3] * grab.Image.Height));
-            rx = Math.Clamp(rx, 0, grab.Image.Width - 1); ry = Math.Clamp(ry, 0, grab.Image.Height - 1);
-            rw = Math.Clamp(rw, 1, grab.Image.Width - rx); rh = Math.Clamp(rh, 1, grab.Image.Height - ry);
+            if(onlyNew && (Load().Any(a=>a.Name.Equals(clean,StringComparison.OrdinalIgnoreCase)) ||
+                File.Exists(Path.Combine(Folder,clean+".png"))||File.Exists(Path.Combine(Folder,clean+".json"))))
+                throw new CageException("CG350","该锚点名称已存在，请换一个名称。");
+            int rx = (int)Math.Floor(region[0] * image.Width), ry = (int)Math.Floor(region[1] * image.Height);
+            int rw = Math.Max(8, (int)Math.Ceiling(region[2] * image.Width)), rh = Math.Max(8, (int)Math.Ceiling(region[3] * image.Height));
+            rx = Math.Clamp(rx, 0, image.Width - 1); ry = Math.Clamp(ry, 0, image.Height - 1);
+            rw = Math.Clamp(rw, 1, image.Width - rx); rh = Math.Clamp(rh, 1, image.Height - ry);
             Directory.CreateDirectory(Folder);
             string file = clean + ".png";
-            using (var crop = grab.Image.Clone(new Rectangle(rx, ry, rw, rh), PixelFormat.Format32bppRgb))
+            using (var crop = image.Clone(new Rectangle(rx, ry, rw, rh), PixelFormat.Format32bppRgb))
                 crop.Save(Path.Combine(Folder, file), ImageFormat.Png);
-            var def = new AnchorDef { Name = clean, File = file, WindowTitle = grab.Title, X = (double)rx / grab.Image.Width,
-                Y = (double)ry / grab.Image.Height, W = (double)rw / grab.Image.Width, H = (double)rh / grab.Image.Height,
+            var def = new AnchorDef { Name = clean, File = file, ImagePath=Path.Combine(Folder,file), WindowTitle = title, X = (double)rx / image.Width,
+                Y = (double)ry / image.Height, W = (double)rw / image.Width, H = (double)rh / image.Height,
                 Threshold = Math.Clamp(threshold ?? 0.88, 0.3, 0.9999), CreatedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") };
             File.WriteAllText(Path.Combine(Folder, clean + ".json"), JsonSerializer.Serialize(def, Store.Wire));
-            return new { ok = true, anchor = def, window = grab.Title, captureSize = new { width = grab.Image.Width, height = grab.Image.Height } };
+            return new { ok = true, anchor = def, window = title, captureSize = new { width = image.Width, height = image.Height } };
         }
     }
 
@@ -111,14 +126,57 @@ internal static class Anchors
     internal static async Task<State> PageState(string? windowSpec, CancellationToken stop, AnchorDef[]? definitions = null)
     {
         var watch = System.Diagnostics.Stopwatch.StartNew();
-        using var grab = await WindowCapture.GrabAsync(windowSpec, 960, stop, preferVisible: true);
+        if (windowSpec != null && LiveFeed.Current.Value != null)
+        {
+            using var lease = await LiveFeed.Capture(windowSpec, System.Diagnostics.Stopwatch.GetTimestamp(), stop);
+            return Identify(lease.Value, definitions);
+        }
+        // Calibrate game templates once from native client pixels. Shrinking
+        // a captioned window to 960 first creates a second resampling step
+        // and can lose the menu strokes at high desktop resolutions.
+        bool game=definitions?.Any(d=>d.Name.StartsWith("yx.",StringComparison.Ordinal)||
+            d.Name.StartsWith("genshin.",StringComparison.Ordinal))!=false;
+        using var grab = await WindowCapture.GrabAsync(windowSpec, game?3840:960, stop, preferVisible: true);
+        return Identify(grab, definitions, watch);
+    }
+
+    internal static State Identify(LiveFeed.Frame live, AnchorDef[]? definitions = null)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var frame = live.Sample;
+        using var grab = new WindowCapture.NativeGrab
+        {
+            Image = live.Bitmap(), Hwnd = frame.Hwnd, Process = live.Process,
+            Backend = live.Backend, Foreground = frame.Foreground, Occluded = frame.Occluded,
+            Pid = frame.Pid, Title = frame.Title, Frame = frame.Area, Area = frame.Area, Client = live.Client
+        };
+        return Identify(grab, definitions, watch);
+    }
+
+    internal static State Identify(WindowCapture.NativeGrab grab, AnchorDef[]? definitions, System.Diagnostics.Stopwatch watch, Bitmap? calibrated=null)
+    {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Recognition);
         var matchClock = System.Diagnostics.Stopwatch.StartNew();
         var defs = (definitions ?? Load()).Where(d => string.IsNullOrEmpty(d.WindowTitle) || grab.Title.Contains(d.WindowTitle, StringComparison.OrdinalIgnoreCase));
-        var scored = Score(grab.Image, defs);
+        GameViewport? viewport = grab.Process is "YuanShen" or "GenshinImpact" ? GameViewport.From(grab) : null;
+        var templates = defs.ToArray();
+        bool BuiltIn(AnchorDef def) => Path.GetDirectoryName(def.ImagePath) == BuiltInFolder &&
+            (def.Name.StartsWith("yx.") || def.Name.StartsWith("genshin."));
+        var scored = new List<Hit>();
+        if (viewport?.Supported == true && templates.Any(BuiltIn))
+        {
+            using var fallback = calibrated==null ? viewport.Normalize(grab.Image) : null;
+            var game=calibrated??fallback!;
+            var installed = templates.Where(BuiltIn).ToArray();
+            scored.AddRange(Score(game, installed));
+            GenshinNavigation.Refine(game, installed, scored);
+            scored.AddRange(Score(grab.Image,templates.Where(d=>!BuiltIn(d))));
+        }
+        else scored.AddRange(Score(grab.Image,templates));
         var best = Best(scored);
         return new State(grab.Hwnd.ToInt64().ToString("X"), grab.Title, grab.Process, grab.Foreground, grab.Occluded,
             grab.Image.Width, grab.Image.Height, best?.Matched == true ? best.Name : null, best?.Score ?? 0,
-            best?.Matched == true, scored.Count, scored, watch.ElapsedMilliseconds, matchClock.ElapsedMilliseconds, grab.Backend);
+            best?.Matched == true, scored.Count, scored, watch.ElapsedMilliseconds, matchClock.ElapsedMilliseconds, grab.Backend, viewport);
     }
 
     internal static List<Hit> Score(Bitmap frame, IEnumerable<AnchorDef> defs)
@@ -146,6 +204,7 @@ internal static class Anchors
         definitions ??= Load();
         State? last = null;
         string? captureError = null;
+        int polls = 0;
         while (true)
         {
             try
@@ -163,7 +222,8 @@ internal static class Anchors
             }
             int remaining = timeout - (int)watch.ElapsedMilliseconds;
             if (remaining <= 0) return new(false, false, true, watch.ElapsedMilliseconds, last, captureError);
-            await Task.Delay(Math.Min(200, remaining), stop);
+            int delay = VisionPace.Interval((int)(last?.TookMs ?? 0), polls++ / 2, OperationTiming.Current.Value?.Pressure == true);
+            await Task.Delay(Math.Min(delay, remaining), stop);
         }
     }
 
@@ -175,8 +235,19 @@ internal static class Anchors
         int h = Math.Clamp((int)Math.Round(def.H * frame.Height), 1, frame.Height - y);
         var region = new Rectangle(x, y, w, h);
         int gw = Math.Min(SampleW, Math.Max(4, w)), gh = Math.Min(SampleH, Math.Max(4, h));
+        var pixels = ReferencePixels(def, gw, gh);
+        if (pixels == null) return 0;
+        Span<double> a = stackalloc double[gw * gh];
+        Fill(frame, region, a, gw, gh);
+        double sum = 0;
+        for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - pixels[i]);
+        return 1 - sum / (a.Length * 255.0);
+    }
+
+    private static double[]? ReferencePixels(AnchorDef def, int gw, int gh)
+    {
         var file = new FileInfo(def.ImagePath);
-        if (!file.Exists) return 0;
+        if (!file.Exists) return null;
         double[] pixels;
         lock (Gate)
         {
@@ -191,11 +262,42 @@ internal static class Anchors
             }
             else pixels = cached.Pixels;
         }
-        Span<double> a = stackalloc double[gw * gh];
-        Fill(frame, region, a, gw, gh);
-        double sum = 0;
-        for (int i = 0; i < a.Length; i++) sum += Math.Abs(a[i] - pixels[i]);
-        return 1 - sum / (a.Length * 255.0);
+        return pixels;
+    }
+
+    // Scan a single fixed column of the Paimon menu. One lock and one
+    // template lookup for all offsets, even while the list is scrolling.
+    internal static (double Score, double CenterY)? LocateRow(Bitmap image, AnchorDef def)
+    {
+        int x = (int)Math.Round(def.X * image.Width);
+        int w = (int)Math.Round(def.W * image.Width);
+        int h = (int)Math.Round(def.H * image.Height);
+        int y0 = (int)(image.Height * .34);
+        int rows = (int)(image.Height * .98) - y0;
+        if (x < 0 || x + w > image.Width || w < 10 || h < 10 || rows < h) return null;
+        var reference = ReferencePixels(def, SampleW, SampleH);
+        if (reference == null) return null;
+        var column = new double[rows * SampleW];
+        Fill(image, new Rectangle(x, y0, w, rows), column, SampleW, rows);
+        double minScore = Math.Max(.958, def.Threshold);
+        double best = 0;
+        int bestRow = 0;
+        for (int offset = 0; offset <= rows - h; offset++)
+        {
+            double difference = 0;
+            for (int j = 0; j < SampleH; j++)
+            {
+                int pos = (offset + (int)((j + .5) * h / SampleH)) * SampleW;
+                for (int i = 0; i < SampleW; i++)
+                    difference += Math.Abs(column[pos + i] - reference[j * SampleW + i]);
+                if (difference > (1 - minScore) * 255 * reference.Length) break;
+            }
+            double score = 1 - difference / (255 * reference.Length);
+            if (score < minScore) continue;
+            if (best > 0 && offset - bestRow > h / 2) return null;
+            if (score > best) { best = score; bestRow = offset; }
+        }
+        return best > 0 ? (best, (y0 + bestRow + h * .5) / image.Height) : null;
     }
 
     private static void Fill(Bitmap bitmap, Rectangle region, Span<double> target, int gw, int gh)

@@ -35,6 +35,11 @@ internal static class CloneAudio
             }
         }
         internal int Count { get { lock(pcm) return count; } }
+        internal short[] Part(int offset, int length)
+        {
+            lock (pcm)
+                return offset >= count ? [] : pcm.AsSpan(offset, Math.Min(count-offset,length)).ToArray();
+        }
         internal void Clear() { lock(pcm) { Array.Clear(pcm); count=packets=breaks=0; } }
         internal ToolResult Slice(int offset,int length,bool audio,bool running,bool test,int? pid,string? id)
         {
@@ -107,6 +112,7 @@ internal static class CloneAudio
     private sealed class Job(string owner,int duration,int? pid,bool background)
     {
         internal readonly string Id=Guid.NewGuid().ToString("N");
+        internal long Started;
         internal readonly string Owner=owner;
         internal readonly bool Background=background;
         internal readonly int? Pid=pid;
@@ -116,6 +122,32 @@ internal static class CloneAudio
         internal volatile bool Running=true;
         internal Exception? Problem;
     }
+    internal static AudioCues.Report Events(string stream, AudioCues.Settings settings, int offset = -1, int length = 0)
+    {
+        Guard(true);
+        var owner = OperationTiming.Current.Value?.ActorInstance;
+        Job job;
+        short[] samples;
+        short[]? reference;
+        lock (Gate)
+        {
+            if (active is not { Background:true } found || found.Owner != owner || found.Id != stream || found.Problem != null)
+                throw new CageException("CG364","请使用同一连接已开启的分身音频监听。");
+            job = found;
+            if (offset < 0)
+            {
+                length = Math.Max(240, settings.SampleMs + 80)*48;
+                offset = Math.Max(0, (job.Buffer.Count-length)/960*960);
+            }
+            samples = job.Buffer.Part(offset, length);
+            reference = settings.Offset.HasValue ? job.Buffer.Part(settings.Offset.Value, settings.SampleMs*48) : null;
+        }
+        var report = AudioCues.Detect(samples, offset, reference, settings, job.Started);
+        Guard(true);
+        lock (Gate) if (job != active) throw new CageException("CG364", "音频任务已结束。");
+        return report;
+    }
+
     private static void Drop(Job job)
     {
         lock(Gate)
@@ -208,6 +240,25 @@ internal static class CloneAudio
                     await Task.Delay(20,stop).ConfigureAwait(false);
                 Require();
             }
+            if (args.TryGetProperty("detect", out var detect))
+            {
+                var options = AudioCues.Parse(detect);
+                var report = Events(Mcp.Str(args,"stream") ?? "", options, offset, length*48);
+                var answer = ToolResult.From(report);
+                if (include && report.Events.FirstOrDefault() is { } first)
+                {
+                    int at = Math.Max(0, first.Offset - options.LeadMs*48);
+                    lock (Gate)
+                    {
+                        if (active is not Job match || match.Owner != owner || match.Id != Mcp.Str(args,"stream"))
+                            throw new CageException("CG364","监听任务已结束。");
+                        var segment = match.Buffer.Part(at, (options.LeadMs + options.SampleMs + options.TailMs)*48);
+                        answer = ToolResult.From(new { report, clipOffset = at, clipFrames = segment.Length }) with
+                            { Audio = Convert.ToBase64String(Wave(segment)) };
+                    }
+                }
+                return answer;
+            }
             lock(Gate)
             {
                 if(active is not Job j || !j.Background || j.Owner!=owner || Mcp.Str(args,"stream")!=j.Id)
@@ -239,7 +290,7 @@ internal static class CloneAudio
                     if(caller?.HasExited==true) throw new CageException("CG362","MCP 客户端已退出。");
                 }
                 CheckAccess();
-                Wasapi.Record(duration,test,pid,()=>job.Ready.TrySetResult(),(data,count,flags)=>
+                Wasapi.Record(duration,test,pid,()=> { job.Started=Stopwatch.GetTimestamp(); job.Ready.TrySetResult(); },(data,count,flags)=>
                 {
                     lock(Gate)
                     {

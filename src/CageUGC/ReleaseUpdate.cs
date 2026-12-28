@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO.Compression;
-using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -20,13 +19,9 @@ internal static class ReleaseUpdate
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromSeconds(20));
-        using var request = new HttpRequestMessage(HttpMethod.Get, Latest);
-        request.Headers.UserAgent.ParseAdd("CageUGC-Updater/1.1");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var reply = await Http.SendAsync(request, timeout.Token);
-        if (reply.StatusCode == HttpStatusCode.NotFound) return null;
-        reply.EnsureSuccessStatusCode();
-        using var release = JsonDocument.Parse(await reply.Content.ReadAsStringAsync(timeout.Token));
+        var raw = await UpdateDownload.Small(Http,new Uri(Latest),2*1024*1024,timeout.Token,missingIsEmpty:true);
+        if(raw.Length==0)return null;
+        using var release = JsonDocument.Parse(raw);
         return Parse(release.RootElement, Program.Version);
     }
 
@@ -59,7 +54,7 @@ internal static class ReleaseUpdate
         return tokens[0];
     }
 
-    internal static async Task<string> Stage(Release release, CancellationToken stop)
+    internal static async Task<string> Stage(Release release, CancellationToken stop, IProgress<UpdateStep>? progress=null, HttpClient? transport=null)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timeout.CancelAfter(TimeSpan.FromMinutes(15));
@@ -70,52 +65,68 @@ internal static class ReleaseUpdate
         Directory.CreateDirectory(folder);
         try
         {
-            using var checksum = await Http.GetAsync(release.Checksum, HttpCompletionOption.ResponseHeadersRead, token);
-            checksum.EnsureSuccessStatusCode();
-            await checksum.Content.LoadIntoBufferAsync(4096, token);
-            string expected = ReadChecksum(await checksum.Content.ReadAsStringAsync(token), release.Package + ".zip");
-            using var reply = await Http.GetAsync(release.Zip, HttpCompletionOption.ResponseHeadersRead, token);
-            reply.EnsureSuccessStatusCode();
-            if (reply.Content.Headers.ContentLength > MaxArchiveBytes) throw new IOException("更新包体积超出限制。");
-            using var body = await reply.Content.ReadAsStreamAsync(token);
-            using (var saved = File.Open(archive, FileMode.CreateNew))
-            {
-                var bytes = new byte[256 * 1024];
-                int count;
-                while ((count = await body.ReadAsync(bytes, token)) != 0)
-                {
-                    if (saved.Length + count > MaxArchiveBytes) throw new IOException("更新包体积超出限制。");
-                    await saved.WriteAsync(bytes.AsMemory(0, count), token);
-                }
-            }
-            await Task.Run(() =>
+            var client=transport??Http;
+            progress?.Report(new("读取官方校验清单"));
+            byte[] checksum=await UpdateDownload.Small(client,release.Checksum,4096,token);
+            string expected = ReadChecksum(System.Text.Encoding.UTF8.GetString(checksum),release.Package+".zip");
+            await UpdateDownload.FileTo(client,release.Zip,archive,MaxArchiveBytes,"下载 CageUGC "+release.Version,progress,token);
+            progress?.Report(new("核对安装包 SHA-256"));
+            await Task.Run(async () =>
             {
                 using (var input = File.OpenRead(archive))
-                    if (!Convert.ToHexString(SHA256.HashData(input)).Equals(expected, StringComparison.OrdinalIgnoreCase))
+                    if (!Convert.ToHexString(await SHA256.HashDataAsync(input,token)).Equals(expected, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("更新包 SHA-256 与发布清单不匹配。");
-                Extract(archive, payload, release.Package, token);
+                Extract(archive, payload, release.Package, token,progress);
+                progress?.Report(new("检查程序版本和必需组件"));
                 var executable = FileVersionInfo.GetVersionInfo(Path.Combine(payload, "CageUGC.exe"));
                 if (executable.ProductVersion?.Split('+')[0] != release.Version.ToString())
                     throw new IOException("更新包内的程序版本与标签不匹配。");
             }, token);
+            token.ThrowIfCancellationRequested();
+            progress?.Report(new("校验通过，准备安装",1,1));
             return payload;
         }
-        finally { if (File.Exists(archive)) File.Delete(archive); }
+        catch
+        {
+            if(Directory.Exists(payload)&&Guid.TryParseExact(Path.GetFileName(folder),"N",out _))
+                try{Directory.Delete(payload,true);}catch(Exception e) when(e is IOException or UnauthorizedAccessException){}
+            throw;
+        }
+        finally
+        {
+            try { if(File.Exists(archive))File.Delete(archive); }
+            catch(Exception e) when(e is IOException or UnauthorizedAccessException){ }
+        }
     }
 
-    internal static void Extract(string archive, string payload, string package, CancellationToken stop)
+    internal static void Extract(string archive, string payload, string package, CancellationToken stop, IProgress<UpdateStep>? progress=null)
     {
         using var zip = ZipFile.OpenRead(archive);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         long total = 0;
-        foreach (var entry in zip.Entries)
+        var entries=zip.Entries;
+        if(entries.Count>5000)throw new IOException("更新包文件过多。");
+        long requiredBytes=entries.Sum(e=>e.Length);
+        if(requiredBytes>3*MaxArchiveBytes)throw new IOException("更新包解压大小超限。");
+        if(Path.GetPathRoot(Path.GetFullPath(payload)) is string root && root.Length==3 &&
+            new DriveInfo(root).AvailableFreeSpace<requiredBytes*2+32L*1024*1024)
+            throw new IOException("空间不足，无法安全解压并备份当前版本。");
+        int extracted=0;
+        progress?.Report(new("解压并检查文件",0,entries.Count,"项"));
+        foreach (var entry in entries)
         {
+            extracted++;
             stop.ThrowIfCancellationRequested();
             if (!entry.FullName.StartsWith(package + "/", StringComparison.Ordinal) ||
                 (entry.ExternalAttributes >> 16 & 0xF000) == 0xA000)
                 throw new IOException("更新包内含无效路径。");
             string relative = entry.FullName[(package.Length + 1)..];
-            if (relative.EndsWith('/') || relative.Length == 0) continue;
+            if(relative.Length==0)continue;
+            if(relative.EndsWith('/'))
+            {
+                ValidateRelative(relative[..^1]);
+                continue;
+            }
             ValidateRelative(relative);
             if (!seen.Add(relative) || seen.Count > 4000 || entry.Length > 3L * MaxArchiveBytes - total)
                 throw new IOException("更新包内含重复路径或内容超限。");
@@ -123,30 +134,34 @@ internal static class ReleaseUpdate
             string target = Path.Combine(payload, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             entry.ExtractToFile(target);
+            if(extracted%12==0 || extracted==entries.Count)
+                progress?.Report(new("解压并检查文件",extracted,entries.Count,"项"));
         }
+        if(entries.Count>0)progress?.Report(new("解压并检查文件",entries.Count,entries.Count,"项"));
         foreach (string required in new[] { "CageUGC.exe", "CageUGC.dll", "CageUGC.deps.json", "CageUGC.runtimeconfig.json" })
             if (!seen.Contains(required)) throw new IOException($"更新包缺少 {required}。");
     }
 
-    private static void ValidateRelative(string relative)
+    internal static void ValidateRelative(string relative)
     {
         string[] parts = relative.Split('/');
         foreach (string part in parts)
         {
             if (part.Length == 0 || part.EndsWith('.') || part.EndsWith(' ') ||
+                System.Text.RegularExpressions.Regex.IsMatch(part,@"^(?i:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)") ||
                 part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || part.Equals("Data", StringComparison.OrdinalIgnoreCase) ||
                 part.StartsWith("settings.json", StringComparison.OrdinalIgnoreCase) || part.Equals(".git", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("更新包试图写入无效路径或本机数据。");
         }
     }
 
-    internal static void LaunchInstaller(string payload)
+    internal static void LaunchInstaller(string payload,bool restore=false)
     {
         var start = new ProcessStartInfo(Path.Combine(payload, "CageUGC.exe"))
         {
             UseShellExecute = false, WorkingDirectory = payload, CreateNoWindow = true
         };
-        start.ArgumentList.Add("--install-update");
+        start.ArgumentList.Add(restore?"--restore-update":"--install-update");
         start.ArgumentList.Add(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
         start.ArgumentList.Add(Environment.ProcessId.ToString());
         using var process = Process.Start(start) ?? throw new IOException("无法启动更新程序。");
@@ -171,98 +186,64 @@ internal static class ReleaseUpdate
         return false;
     }
 
-    internal static int Install(string root, int parentId)
+    internal static string Job(string root,string payload)
     {
-        string payload = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
-        string? job = Path.GetDirectoryName(payload);
-        string updates = Path.Combine(root, "Data", "Updates");
-        if (job == null || !Guid.TryParseExact(Path.GetFileName(job), "N", out _) ||
-            !string.Equals(Path.GetDirectoryName(job), updates, StringComparison.OrdinalIgnoreCase) ||
-            Path.GetFileName(payload) != "app") return 1;
-        string exe = Path.Combine(root, "CageUGC.exe");
-        try
-        {
-            Process? parent = null;
-            try { parent = Process.GetProcessById(parentId); }
-            catch (ArgumentException) { }
-            using (parent)
-                if (parent != null && !parent.WaitForExit(25000)) throw new IOException("等待旧版退出超时。");
-            using (DesktopProtection.Lock(Path.Combine(updates, "install.lock"), "CG850", "已有更新正在安装。"))
-            {
-                if (OtherProcesses(root, 0)) throw new IOException("仍有查看器、分身或 MCP 进程占用安装目录。");
-                if (Version.TryParse(FileVersionInfo.GetVersionInfo(exe).ProductVersion?.Split('+')[0], out var current) &&
-                    Version.Parse(Program.Version.Split('+')[0]) <= current)
-                    throw new IOException("此安装目录已经是相同或更高版本。");
-                ReplaceFiles(payload, root, Path.Combine(job, "backup"));
-            }
-            File.WriteAllText(Path.Combine(updates, "last-install.txt"), $"已安装 {Program.Version}");
-            using var viewer = Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = root, UseShellExecute = false });
-            return 0;
-        }
-        catch (Exception error)
-        {
-            File.WriteAllText(Path.Combine(updates, "last-install.txt"), $"更新未完成。{error.Message}");
-            if (!OtherProcesses(root, 0) && File.Exists(exe))
-                using (Process.Start(new ProcessStartInfo(exe) { WorkingDirectory = root, UseShellExecute = false })) { }
-            return 1;
-        }
+        string? job=Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(payload));
+        if(job==null||!Guid.TryParseExact(Path.GetFileName(job),"N",out _)||
+            !string.Equals(Path.GetDirectoryName(job),Path.Combine(root,"Data","Updates"),StringComparison.OrdinalIgnoreCase)||
+            Path.GetFileName(Path.TrimEndingDirectorySeparator(payload))!="app")
+            throw new IOException("请从「设置 › 关于软件」启动更新。");
+        foreach(string p in new[]{root,Path.Combine(root,"Data"),Path.Combine(root,"Data","Updates"),job,payload})
+            if(!Directory.Exists(p)||File.GetAttributes(p).HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("安装位置或更新目录无效。");
+        return job;
     }
 
-    internal static void ReplaceFiles(string payload, string root, string backup)
+    internal static void Probe(string root,string build)
     {
-        var written = new Stack<(string Target, string? Previous)>();
-        var sources = Directory.EnumerateFiles(payload, "*", SearchOption.AllDirectories).ToArray();
-        foreach (string source in sources)
+        var info=new ProcessStartInfo(Path.Combine(root,"CageUGC.exe"))
+            {UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=root};
+        info.ArgumentList.Add("--update-probe");info.ArgumentList.Add(build);
+        using var process=Process.Start(info)??throw new IOException("无法启动新版自检。");
+        if(!process.WaitForExit(30000))
         {
-            var relative = Path.GetRelativePath(payload, source).Replace('\\', '/');
-            ValidateRelative(relative);
-            for (string? target = Path.Combine(root, relative); target != null; target = Path.GetDirectoryName(target))
-            {
-                if ((File.Exists(target) || Directory.Exists(target)) &&
-                    File.GetAttributes(target).HasFlag(FileAttributes.ReparsePoint))
-                    throw new IOException("安装目录含链接，无法安全覆盖。");
-                if (target == root) break;
-            }
+            try{process.Kill(true);process.WaitForExit(3000);}catch(InvalidOperationException){}
+            throw new IOException("新版自检超时。");
         }
-        try
+        if(process.ExitCode!=0)throw new IOException("新版程序启动检查未通过。");
+    }
+
+    internal static string Install(string root,string payload,int parentId,bool restore,IProgress<UpdateStep> progress)
+    {
+        string job=Job(root,payload);
+        progress.Report(new("等待工作台退出"));
+        if(parentId>0)
         {
-            foreach (string source in sources)
-            {
-                string relative = Path.GetRelativePath(payload, source);
-                string target = Path.Combine(root, relative);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    File.Copy(source, temporary);
-                    if (File.Exists(target))
-                    {
-                        string previous = Path.Combine(backup, relative);
-                        Directory.CreateDirectory(Path.GetDirectoryName(previous)!);
-                        File.Replace(temporary, target, previous);
-                        written.Push((target, previous));
-                    }
-                    else
-                    {
-                        File.Move(temporary, target);
-                        written.Push((target, null));
-                    }
-                }
-                finally { if (File.Exists(temporary)) File.Delete(temporary); }
-            }
+            Process? parent=null;
+            try{parent=Process.GetProcessById(parentId);}catch(ArgumentException){}
+            using(parent)
+                if(parent!=null&&!parent.WaitForExit(25000))throw new IOException("等待旧版退出超时。");
         }
-        catch
+        using var guard=DesktopProtection.Lock(Path.Combine(root,"Data","Updates","install.lock"),"CG850","已有更新正在安装。");
+        if(OtherProcesses(root,0))throw new IOException("仍有查看器、分身或 MCP 进程占用安装目录。");
+        string current=UpdateTransaction.Build(root);
+        if(restore)
         {
-            var failed = new List<Exception>();
-            foreach (var (target, previous) in written)
-                try
-                {
-                    if (previous == null) File.Delete(target);
-                    else File.Copy(previous, target, overwrite: true);
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { failed.Add(error); }
-            if (failed.Count > 0) throw new IOException("回滚未全部完成。原文件保存在更新备份目录。", new AggregateException(failed));
-            throw;
+            var record=UpdateTransaction.Read(root,current);
+            if(record==null||current!=Program.Version||!string.Equals(record.Payload,payload,StringComparison.OrdinalIgnoreCase))
+                throw new IOException("上一版的备份不可用。");
+            UpdateTransaction.Restore(record,root,progress);
+            return "已恢复至 "+record.Info.From;
         }
+        if(!Version.TryParse(current.Split('+')[0],out var previous)||Version.Parse(Program.Version.Split('+')[0])<=previous)
+            throw new IOException("无法确认当前版本，或安装目录已经是相同或更高版本。");
+        UpdateTransaction.Install(root,job,current,Program.Version,progress,()=>Probe(root,Program.Version));
+        return "已安装 "+Program.Version;
+    }
+
+    internal static void ReplaceFiles(string payload,string root,string backup)
+    {
+        var plan=UpdateTransaction.Plan(payload,root);
+        UpdateTransaction.Apply(plan,payload,root,backup,false,null);
     }
 }

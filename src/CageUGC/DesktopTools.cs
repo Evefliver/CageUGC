@@ -15,9 +15,23 @@ internal static class DesktopTools
     internal sealed record Target(string Window, string Title, uint Pid, string Process, bool Foreground, bool Minimized, object? Bounds);
     internal sealed record Frame(string File, int X, int Y, int SourceWidth, int SourceHeight, int Width, int Height, long Milliseconds);
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static long lastFrame;
+    private static readonly VisionPace Pace = new();
+    internal static int InputEpoch;
+    // Only a validated batch owns the desktop continuously between these inputs.
+    private static int InputSpacingMs => Flows.RequireExistingFocus.Value &&
+        OperationTiming.Current.Value?.Pressure != true ? 16 : 35;
     private static long lastInput;
     internal static Func<bool>? LiveInputAllowed { get; set; }
+
+    internal static (string Window, uint Pid, string Process) ForegroundTarget()
+    {
+        Sessions.RequireInteractive();
+        IntPtr handle = GetForegroundWindow();
+        if (handle == IntPtr.Zero || !WindowSession(handle, out uint pid))
+            throw new CageException("CG302", "找不到分身前台窗口。");
+        using var process = Process.GetProcessById((int)pid);
+        return (handle.ToInt64().ToString("X"), pid, process.ProcessName);
+    }
 
     internal static Target[] Windows(bool includeMinimized = false)
     {
@@ -58,6 +72,11 @@ internal static class DesktopTools
         return new { window = target, pid, switched = GetForegroundWindow() == window, nativeAccepted };
     }
 
+    internal static bool SameForeground(string window, uint pid) =>
+        long.TryParse(window, System.Globalization.NumberStyles.HexNumber, null, out long handle) &&
+        handle != 0 && GetForegroundWindow() == new IntPtr(handle) &&
+        WindowSession(new IntPtr(handle), out uint owner) && pid == owner;
+
     internal static bool IsForeground(string window) =>
         long.TryParse(window, System.Globalization.NumberStyles.HexNumber, null, out long handle) &&
         handle != 0 && GetForegroundWindow() == new IntPtr(handle) && WindowSession(new IntPtr(handle), out _);
@@ -74,9 +93,15 @@ internal static class DesktopTools
 
     internal static async Task WaitForInput(CancellationToken stop)
     {
-        int wait = lastInput == 0 ? 0 : (int)Math.Ceiling(90 - Stopwatch.GetElapsedTime(lastInput).TotalMilliseconds);
-        if (wait > 0) await Task.Delay(wait + 1, stop);
+        // A Windows timer can wake before its requested deadline. Check the
+        // same monotonic clock as Input before admitting the next event.
         stop.ThrowIfCancellationRequested();
+        while (lastInput != 0)
+        {
+            double remaining = InputSpacingMs - Stopwatch.GetElapsedTime(lastInput).TotalMilliseconds;
+            if (remaining <= 0) break;
+            await Task.Delay((int)Math.Ceiling(remaining), stop).ConfigureAwait(false);
+        }
     }
 
     private static bool ActivateWindow(IntPtr window)
@@ -145,69 +170,84 @@ internal static class DesktopTools
         if (!await Gate.WaitAsync(0, stop)) throw new CageException("CG301", "正在处理上一次截图或识别。");
         try
         {
-            if (lastFrame != 0 && Stopwatch.GetElapsedTime(lastFrame).TotalMilliseconds < (pressure ? 3500 : 850))
-                throw new CageException("CG301", "截图请求过密，请稍后再次操作。");
-            lastFrame = Stopwatch.GetTimestamp();
+            await Pace.Begin(pressure, stop);
             return await Task.Run(() => Grab(window, cap, includeImage, keepFile), stop);
         }
         finally { Gate.Release(); }
     }
 
     internal static async Task<object> Recognize(string? window, Settings options, bool pressure, CancellationToken stop,
-        double[]? region = null, bool flow = false)
+        double[]? region = null, int zoom = 0, bool contrast = false)
+        => JsonSerializer.Deserialize<JsonElement>((await Ocr(window,options,pressure,stop,region,zoom,contrast,"auto",false)).Text);
+
+    internal static async Task<ToolResult> Ocr(string? window,Settings options,bool pressure,CancellationToken stop,
+        double[]? region,int zoom,bool contrast,string engine,bool includeImage)
     {
-        if (!await Gate.WaitAsync(0, stop)) throw new CageException("CG301", "正在处理上一次截图或识别。");
+        if(engine is not ("auto" or "system" or "local")) throw new CageException("CG305","识别引擎支持 auto、system 或 local。");
+        if(region!=null && (region.Length!=4 || region.Any(n=>!double.IsFinite(n)||n<0||n>1) ||
+            region[2]<=0 || region[3]<=0 || region[0]+region[2]>1.000001 || region[1]+region[3]>1.000001))
+            throw new CageException("CG305","region 必须落在完整窗口内。");
+        if (!await Gate.WaitAsync(0,stop)) throw new CageException("CG301","正在处理上一次截图或识别。");
         try
         {
-            if (lastFrame != 0 && Stopwatch.GetElapsedTime(lastFrame).TotalMilliseconds < (pressure ? 3500 : flow ? 200 : 850))
-                throw new CageException("CG301", "截图请求过密，请稍后再次操作。");
-            lastFrame = Stopwatch.GetTimestamp();
-            var (frame, _) = await Task.Run(() => Grab(window, options.OcrWidth, false, false, region), stop);
-            try
+            await Pace.Begin(pressure || OperationTiming.Current.Value?.Pressure==true,stop);
+            var watch=Stopwatch.StartNew();
+            var bounds=window==null ? Forms.Screen.PrimaryScreen?.Bounds??throw new CageException("CG305","找不到分身主屏幕。")
+                :WindowCapture.VisibleArea(window);
+            var rect=region==null ? new Rectangle(Point.Empty,bounds.Size)
+                :new FrameRegion(region[0],region[1],region[2],region[3]).Map(bounds.Width,bounds.Height);
+            rect.Offset(bounds.Location);
+            if(rect.Width<=0 || rect.Height<=0 || (long)rect.Width*rect.Height>36_000_000)
+                throw new CageException("CG305","区域无效。");
+            using var native=new Bitmap(rect.Width,rect.Height,PixelFormat.Format32bppRgb);
+            using(new OperationTiming.Measurement(OperationTiming.Phase.Capture))
             {
-                string helper = Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe");
-                if (!File.Exists(helper)) throw new CageException("CG307", "缺少 CageUGC.Ocr.exe。请恢复发布包中的 OCR 组件。");
-                var start = new ProcessStartInfo(helper)
+                await Task.Run(()=>
                 {
-                    CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
-                };
-                start.ArgumentList.Add(frame.File);
-                if (!string.IsNullOrWhiteSpace(options.OcrLanguage))
-                {
-                    start.ArgumentList.Add(options.OcrLanguage);
-                }
-                using var process = Process.Start(start) ?? throw new CageException("CG307", "无法启动 Windows OCR。");
-                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
-                deadline.CancelAfter(TimeSpan.FromSeconds(8));
+                    Sessions.RequireInteractive();
+                    using var g=Graphics.FromImage(native);
+                    g.CopyFromScreen(rect.Location,Point.Empty,rect.Size,CopyPixelOperation.SourceCopy);
+                    Sessions.RequireInteractive();
+                    if(window!=null && WindowCapture.VisibleArea(window)!=bounds)
+                        throw new CageException("CG302","截图中途窗口位置或焦点变化。");
+                },stop);
+            }
+            if(zoom==0)zoom=LocalOcr.AutoScale(new Rectangle(Point.Empty,native.Size));
+            using var view=VisualText.Scale(native,new Rectangle(Point.Empty,native.Size),zoom,contrast,options.OcrWidth);
+            Pace.Complete(view);
+            var frame=new Frame("",rect.Left,rect.Top,rect.Width,rect.Height,view.Width,view.Height,watch.ElapsedMilliseconds);
+            bool useLocal=engine=="local" || engine=="auto" && VisualText.PreferLocal(options.OcrLanguage);
+            string? fallback=null;
+            object? recognition=null;
+            if(useLocal)
+            {
                 try
                 {
-                    var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
-                    var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
-                    await process.WaitForExitAsync(deadline.Token);
-                    string output = await stdout;
-                    string failure = await stderr;
-                    if (process.ExitCode != 0)
-                        throw new CageException("CG307", "Windows OCR 失败。请在 Windows 语言设置中检查识别语言。" +
-                            (failure.Length == 0 ? "" : " " + failure[..Math.Min(300, failure.Length)].Trim()));
-                    using var json = JsonDocument.Parse(output);
-                    return new { frame = frame with { File = "" }, recognition = json.RootElement.Clone() };
+                    var rows=await LocalOcr.Read(contrast?view:native,null,stop,contrast?1:zoom,96,true);
+                    if(rows.Length>0 || engine=="local")
+                        recognition=new { language="zh-CN",text=string.Join(Environment.NewLine,rows.Select(r=>r.Row.Text)),
+                            words=rows.Select((r,n)=>new {text=r.Row.Text,line=n,x=r.Row.X*frame.Width,y=r.Row.Y*frame.Height,
+                                width=r.Row.W*frame.Width,height=r.Row.H*frame.Height,r.Confidence}) };
+                    else fallback="noText";
                 }
-                catch (OperationCanceledException)
-                {
-                    try { if (!process.HasExited) process.Kill(); } catch (InvalidOperationException) { }
-                    stop.ThrowIfCancellationRequested();
-                    throw new CageException("CG308", "OCR 八秒内未完成。可调低识别宽度，或等分身负载下降后重试。");
-                }
+                catch(CageException ex) when(engine=="auto" && ex.Code=="CG307"){fallback=ex.Code;}
             }
-            finally { File.Delete(frame.File); }
+            if(recognition==null)
+            {
+                using var measured=new OperationTiming.Measurement(OperationTiming.Phase.Recognition);
+                recognition=await OcrWorker.Read(VisualText.Encode(view,true),options.OcrLanguage,stop);
+            }
+            return ToolResult.From(new { frame,recognition,engine=useLocal && fallback==null?"local":"system",fallback,
+                source=new{x=bounds.X,y=bounds.Y,bounds.Width,bounds.Height}, scale=frame.Width/(double)frame.SourceWidth },
+                includeImage?VisualText.Preview(view):null);
         }
         finally { Gate.Release(); }
     }
 
-    private static (Frame Frame, string Base64) Grab(string? window, int cap, bool includeImage, bool keepFile, double[]? region = null)
+    private static (Frame Frame, string Base64) Grab(string? window, int cap, bool includeImage, bool keepFile, double[]? region = null, int zoom = 1, bool contrast = false)
     {
         Sessions.RequireInteractive();
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Capture);
         var timer = Stopwatch.StartNew();
         var screen = Forms.Screen.PrimaryScreen?.Bounds ?? throw new CageException("CG305", "找不到分身主屏幕。");
         var bounds = screen;
@@ -242,14 +282,20 @@ internal static class DesktopTools
         Sessions.RequireInteractive();
         if (hwnd != IntPtr.Zero && GetForegroundWindow() != hwnd)
             throw new CageException("CG302", "截图中途窗口焦点已变化。");
-        using var scaled = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        bool enhance = zoom > 1 || contrast;
+        using var scaled = enhance ? VisualText.Scale(frame,new Rectangle(Point.Empty,frame.Size),zoom,contrast,cap)
+            : new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        width = scaled.Width;
+        height = scaled.Height;
+        if (!enhance)
         using (var graphics = Graphics.FromImage(scaled))
         {
             graphics.InterpolationMode = InterpolationMode.Bilinear;
             graphics.DrawImage(frame, 0, 0, width, height);
         }
         using var memory = new MemoryStream();
-        scaled.Save(memory, ImageFormat.Jpeg);
+        scaled.Save(memory, enhance ? ImageFormat.Png : ImageFormat.Jpeg);
+        Pace.Complete(scaled);
         string filename = "";
         if (keepFile || !includeImage)
         {
@@ -300,9 +346,10 @@ internal static class DesktopTools
 
     internal static async Task<object> Gesture(string window, InputGesture gesture, CancellationToken stop, Rectangle? expectedArea = null)
     {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Input);
         await WaitForInput(stop);
         IntPtr hwnd = CheckInput(window);
-        if ((gesture.Start != null || gesture.Relative != null) && (IsDown(Forms.Keys.LButton) || IsDown(Forms.Keys.RButton) || IsDown(Forms.Keys.MButton)))
+        if ((gesture.Start != null || gesture.Relative != null || LiveDrive.Current.Value != null) && (IsDown(Forms.Keys.LButton) || IsDown(Forms.Keys.RButton) || IsDown(Forms.Keys.MButton)))
             throw new CageException("CG304", "鼠标键已按下，无法安全移动到起点。");
         static bool IsDown(Forms.Keys key) => (GetAsyncKeyState(KeyboardKeys.VirtualKey(key)) & 0x8000) != 0;
         if (gesture.KeysToHold.Any(IsDown) || gesture.Pulses.Any(p => p.Keys.Any(IsDown)))
@@ -311,6 +358,7 @@ internal static class DesktopTools
         {
             if (SendInput(1, [item], Marshal.SizeOf<InputEvent>()) != 1)
                 throw new CageException("CG306", $"Windows 拒绝键鼠事件（{Marshal.GetLastPInvokeError()}）。请核对按键状态和窗口权限。");
+            if (OperationTiming.Current.Value is { } timing) timing.StepDispatched = true;
         }
         void Verify(Point? point)
         {
@@ -335,15 +383,21 @@ internal static class DesktopTools
             if (mouse == 0) Send(PhysicalKey(key, down));
             else Send(new() { Data = new() { Mouse = new() { Flags = down ? mouse : mouse << 1 } } });
         }
-        static void Relative(Point d) => Send(new() { Data = new() { Mouse = new() { X = d.X, Y = d.Y, Flags = 1 } } });
+        void Relative(Point d)
+        {
+            if (!GetCursorPos(out var cursor) || GetAncestor(WindowFromPoint(cursor), 2) != hwnd)
+                throw new CageException("CG303", "相对移动时指针不在目标窗口内。");
+            Send(new() { Data = new() { Mouse = new() { X = d.X, Y = d.Y, Flags = 1 } } });
+        }
         try { return await gesture.Run(window, Verify, p => Send(Pointer(hwnd, p)), SetKey, stop, Relative); }
         finally { lastInput = Stopwatch.GetTimestamp(); }
     }
 
     internal static object Input(string window, string action, string? value, int? x, int? y, int? delta)
     {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Input);
         IntPtr hwnd = CheckInput(window);
-        if (lastInput != 0 && Stopwatch.GetElapsedTime(lastInput).TotalMilliseconds < 90)
+        if (lastInput != 0 && Stopwatch.GetElapsedTime(lastInput).TotalMilliseconds < InputSpacingMs)
             throw new CageException("CG301", "输入请求过密。");
         List<InputEvent> events = [];
         switch (action)

@@ -95,13 +95,13 @@ internal static class AutomationJournal
 
     internal static void Observe(string? name, JsonElement arguments, bool success)
     {
-        if (string.IsNullOrWhiteSpace(name) || IsManagement(name) || name is "cage_desktop_watch" or "cage_desktop_action" or "cage_key_list") return;
+        if (string.IsNullOrWhiteSpace(name) || IsManagement(name) || name is Checkpoint.Name or "cage_simulator" or "cage_browser" or "cage_operate" or "cage_qx" or "cage_desktop_watch" or "cage_desktop_action" or "cage_key_list") return;
         string raw = arguments.ValueKind == JsonValueKind.Object ? arguments.GetRawText() : "{}";
         lock (Gate)
         {
             if (!success) return;
             if (recording is not null && !(name == "cage_ui" &&
-                Mcp.Str(arguments, "action")?.Trim().ToLowerInvariant() is not (null or "observe" or "snapshot" or "wait")))
+                Mcp.Str(arguments, "action")?.Trim().ToLowerInvariant() is not (null or "observe" or "snapshot" or "diff" or "wait")))
                 recording.Steps.Add(new RecordedStep { Tool = name, Arguments = raw, Summary = Summarize(name, arguments) });
             if (name != "cage_ui" && IsActionTool(name, arguments))
                 AddEventLocked(name, Summarize(name, arguments), raw, null);
@@ -141,9 +141,13 @@ internal static class AutomationJournal
     }
 
     internal static bool PreviewWorthy(string name, JsonElement args) =>
+        name==Checkpoint.Name && Checkpoint.Executes(args) ||
+        name=="cage_simulator" && Mcp.Str(args,"action") is "open" or "preview" or "focus" ||
+        name == "cage_qx" && QxCommand.Mutates(args) || name=="cage_browser" && WorkbenchBrowser.Mutates(args) ||
+        name == "cage_operate" && DesktopOperation.HasSteps(args) ||
         InputGesture.ToolAction(name) != null || name is "cage_input" or "cage_window_switch" or "cage_launch" or "cage_desktop_action"
         || name == "cage_window_layout" && Mcp.Str(args, "action") != "status"
-        || name == "cage_ui" && Mcp.Str(args, "action") is not (null or "observe" or "snapshot" or "wait")
+        || name == "cage_ui" && Mcp.Str(args, "action") is not (null or "observe" or "snapshot" or "diff" or "wait")
         || name == "cage_history" && Mcp.Str(args, "action") is "undo" or "redo"
         || name is "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open";
 
@@ -251,7 +255,7 @@ internal static class AutomationJournal
                 recording = new RecordingState { Name = name, Description = Mcp.Str(args, "description") ?? "" };
             }
             return ToolResult.From(new { ok = true, recording = true, name, steps = 0,
-                note = "已开始录制：之后成功的 MCP 调用会按顺序加入步骤；只读 observe/wait/capture 也记录，cage_record/cage_history/cage_script 不记录。" });
+                note = "录制分身内支持的操作及参数，可能包含输入的原文。cage_live、cage_operate、cage_qx、按帧操作、检查点、模拟器、独立网页、音频和扩展不在录制范围。用 status 核对实际步数。" });
         }
         if (action == "stop")
         {
@@ -438,7 +442,7 @@ internal static class AutomationJournal
             {
                 try
                 {
-                    var recognition = await DesktopTools.Recognize(window, settings, false, stop, Mcp.DoubleArray(args, "region"), flow: true);
+                    var recognition = await DesktopTools.Recognize(window, settings, false, stop, Mcp.DoubleArray(args, "region"));
                     var data = JsonSerializer.SerializeToElement(recognition, Store.Wire);
                     recognized = OcrTargets.Normalize(Mcp.Str(data.GetProperty("recognition"), "text") ?? "");
                     if (recognized.Contains(OcrTargets.Normalize(wanted), StringComparison.OrdinalIgnoreCase))

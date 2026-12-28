@@ -16,5 +16,6 @@
 *.jpg binary
 *.jpeg binary
 *.ico binary
+*.onnx binary
 *.dll binary
 *.exe binary

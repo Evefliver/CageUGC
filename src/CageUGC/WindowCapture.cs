@@ -39,7 +39,7 @@ internal static class WindowCapture
             window = Hex(hwnd), title = Title(hwnd), pid = Pid(hwnd), process = ProcessName(Pid(hwnd)),
             foreground, minimized = IsIconic(hwnd),
             frame = RectView(frame), area = RectView(area), client = RectView(client),
-            occluded, captureBackend = "windows-graphics-capture"
+            occluded, display=GameDisplay.Diagnostic(client,frame), captureBackend = "windows-graphics-capture"
         };
     }
 
@@ -59,15 +59,26 @@ internal static class WindowCapture
         public IntPtr Hwnd;
         public string Title = "", Process = "";
         public int Pid;
-        public void Dispose() => Image?.Dispose();
+        public long SampleTimestamp;
+        public Bitmap? Detail;
+        public void Dispose() { Image?.Dispose(); Detail?.Dispose(); }
     }
 
     // Shared native grab for window capture and anchored page recognition. Caller does not hold Gate.
-    internal static async Task<NativeGrab> GrabAsync(string? windowSpec, int cap, CancellationToken stop, bool preferVisible = false)
+    internal static async Task<NativeGrab> GrabAsync(string? windowSpec, int cap, CancellationToken stop, bool preferVisible = false, bool detail = false, CaptureBurst? stream=null)
     {
-        if (!await Gate.WaitAsync(0, stop)) throw new CageException("CG330", "还有窗口捕获正在进行，请稍后再试。");
-        try { return await Task.Run(() => GrabNativeCore(windowSpec, cap, preferVisible), stop); }
+        if (!await Gate.WaitAsync(220, stop)) throw new CageException("CG330", "还有窗口捕获正在进行，请稍后再试。");
+        try { return await Task.Run(() => GrabNativeCore(windowSpec, cap, preferVisible, detail,stream), stop); }
         finally { Gate.Release(); }
+    }
+
+    internal static Rectangle VisibleArea(string window)
+    {
+        Sessions.RequireInteractive();
+        var view = Geometry(ResolveWindow(window));
+        if (!view.Foreground || view.Occluded || view.Frame != view.Area)
+            throw new CageException("CG332", "操作目标需要完整显示在前台。");
+        return view.Area;
     }
 
     internal static Rectangle InputArea(string window)
@@ -83,22 +94,30 @@ internal static class WindowCapture
         area.Left + Math.Clamp((int)Math.Round(x * area.Width), 0, area.Width - 1),
         area.Top + Math.Clamp((int)Math.Round(y * area.Height), 0, area.Height - 1));
 
-    private static NativeGrab GrabNativeCore(string? windowSpec, int cap, bool preferVisible = false)
+    private static NativeGrab GrabNativeCore(string? windowSpec, int cap, bool preferVisible = false, bool detail = false, CaptureBurst? stream=null)
     {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Capture);
         Sessions.RequireInteractive();
         IntPtr hwnd = ResolveWindow(windowSpec);
         (Rectangle frame, Rectangle area, Rectangle client, bool foreground, bool occluded) = Geometry(hwnd);
         if (area.Width <= 0 || area.Height <= 0 || (long)area.Width * area.Height > 36_000_000)
             throw new CageException("CG330", "窗口捕获区域为空或像素过多。");
-        int width = Math.Min(Math.Clamp(cap, 320, 2560), area.Width);
+        int width = Math.Min(Math.Clamp(cap, 320, 3840), area.Width);
         int height = Math.Max(1, (int)Math.Round((double)area.Height * width / area.Width));
         if (height > cap) { width = Math.Max(1, width * cap / height); height = cap; }
 
+        stream?.Check(hwnd,Pid(hwnd),frame,foreground && !occluded && area==frame);
+        long stamp=0;
         var native = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppRgb);
         string backend = "";
         try
         {
-            if (preferVisible && foreground && !occluded && area == frame &&
+            if(stream!=null && stream.TryRead(native,out stamp))
+            {
+                if(!HasImageContent(native,client,area))stamp=0;
+                else {backend="graphics-live";stream.GraphicsFrames++;}
+            }
+            if (backend.Length==0 && preferVisible && foreground && !occluded && area == frame &&
                 TryDesktop(area, native) && HasImageContent(native, client, area) &&
                 GetForegroundWindow() == hwnd && FrameBounds(hwnd) == frame)
                 backend = "desktop";
@@ -107,19 +126,21 @@ internal static class WindowCapture
             if (backend.Length == 0 && TryPrintWindow(hwnd, area, native) && HasImageContent(native, client, area)) backend = "wm-print";
             if (backend.Length == 0)
                 throw new CageException("CG330", "窗口捕获没有拿到有效画面。窗口可能已最小化、被遮挡，或该应用禁止捕获；可尝试置前窗口后 cage_screenshot。");
+            if(stream!=null)
+            {
+                stream.Check(hwnd,Pid(hwnd),FrameBounds(hwnd),GetForegroundWindow()==hwnd);
+                if(stamp==0)stream.DesktopFrames++;
+            }
             Bitmap output;
             if (width == area.Width && height == area.Height) output = native;
             else
             {
                 output = new Bitmap(width, height, PixelFormat.Format32bppRgb);
-                using (var graphics = Graphics.FromImage(output))
-                {
-                    graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    graphics.DrawImage(native, 0, 0, width, height);
-                }
-                native.Dispose();
+                try{ FrameReducer.Draw(native,new Rectangle(Point.Empty,native.Size),output,new Rectangle(Point.Empty,output.Size)); }
+                catch { output.Dispose();throw; }
+                if(!detail) native.Dispose();
             }
-            return new NativeGrab { Image = output, Frame = frame, Area = area, Client = client, Foreground = foreground,
+            return new NativeGrab { Image = output, SampleTimestamp=stamp, Detail = detail && output!=native ? native : null, Frame = frame, Area = area, Client = client, Foreground = foreground,
                 Occluded = occluded, Backend = backend, Hwnd = hwnd, Title = Title(hwnd), Pid = Pid(hwnd), Process = ProcessName(Pid(hwnd)) };
         }
         catch { native.Dispose(); throw; }
@@ -207,12 +228,24 @@ internal static class WindowCapture
         return false;
     }
 
+    // Release cached textures after a burst, including when the target was closed.
+    private static readonly Timer GpuIdle = new(_ =>
+    {
+        try { ReleaseCaptureResources(); }
+        catch (EntryPointNotFoundException) { } // Older development DLL.
+    });
+
+    [DllImport("QxWindowCapture.dll", ExactSpelling = true)]
+    private static extern void ReleaseCaptureResources();
+
     private static bool TryWgc(IntPtr hwnd, Rectangle area, Bitmap destination)
     {
         var bits = destination.LockBits(new Rectangle(0, 0, destination.Width, destination.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
         try
         {
-            return CaptureEditorWindow(hwnd, area.Left, area.Top, destination.Width, destination.Height, bits.Scan0, bits.Stride) == 0;
+            bool captured = CaptureEditorWindow(hwnd, area.Left, area.Top, destination.Width, destination.Height, bits.Scan0, bits.Stride) == 0;
+            GpuIdle.Change(15000, Timeout.Infinite);
+            return captured;
         }
         catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { return false; }
         finally { destination.UnlockBits(bits); }

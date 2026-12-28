@@ -38,14 +38,15 @@ async function connect(exe, session = "auto", environment = {}) {
   if (hello?.result?.protocolVersion !== "2025-11-25") throw new Error("MCP initialization failed.");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   return {
-    request,
+    request, hello: hello.result,
     async tool(name, args = {}) {
       const response = await request("tools/call", { name, arguments: args });
       if (response.error) throw new Error(JSON.stringify(response.error));
       const result = response.result;
       const data = JSON.parse(result.content[0].text);
       if (result.isError) throw Object.assign(new Error(data.message), { code: data.code });
-      return { data, image: result.content.find(item => item.type === "image")?.data };
+      return { data, image: result.content.find(item => item.type === "image")?.data,
+        audio: result.content.find(item => item.type === "audio")?.data };
     },
     close() { child.stdin.end(); }
   };

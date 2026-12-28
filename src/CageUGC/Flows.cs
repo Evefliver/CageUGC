@@ -134,6 +134,7 @@ internal static class Flows
             {
                 stop.ThrowIfCancellationRequested();
                 if (DesktopProtection.Paused) throw new CageException("CG310", "分身保护正在暂停自动操作。");
+                ActivityTrace.Step(action,step,i+1);
                 (string detail, object? extra) = await Execute(action, step, window, settings, inputAllowed, stop);
                 receipt["ok"] = true; receipt["detail"] = detail; receipt["ms"] = stepClock.ElapsedMilliseconds;
                 if (extra is not null) receipt["extra"] = extra;
@@ -189,7 +190,7 @@ internal static class Flows
         }
     }
 
-    private static async Task<(string Detail, object? Extra)> Execute(string action, JsonElement step, string window,
+    internal static async Task<(string Detail, object? Extra)> Execute(string action, JsonElement step, string window,
         Settings settings, bool inputAllowed, CancellationToken stop)
     {
         if (InputGesture.Supports(action))
@@ -277,7 +278,7 @@ internal static class Flows
                         var area = WindowCapture.InputArea(window);
                         using var budget = CancellationTokenSource.CreateLinkedTokenSource(stop);
                         budget.CancelAfter(Math.Max(1, timeoutMs - (int)clock.ElapsedMilliseconds));
-                        var recognition = await DesktopTools.Recognize(window, settings, false, budget.Token, region, flow: true);
+                        var recognition = await DesktopTools.Recognize(window, settings, false, budget.Token, region);
                         if (OcrTargets.Unique(JsonSerializer.SerializeToElement(recognition, Store.Wire), text) is { } hit)
                         {
                             await DesktopTools.FlowInput(window, "click", null, hit.X, hit.Y, null, budget.Token, area);
@@ -293,6 +294,7 @@ internal static class Flows
             case "ui":
             {
                 var specification = step.GetProperty("ui");
+                if (Mcp.Str(specification, "action") == "click") await DesktopTools.WaitForInput(stop);
                 var fields = specification.EnumerateObject().ToDictionary(p => p.Name, p => (object?)p.Value);
                 fields["window"] = window;
                 fields["returnState"] = Mcp.Flag(specification, "returnState") ?? false;
@@ -359,9 +361,12 @@ internal static class Flows
         return [];
     }
 
+    // Guarded batches must never refocus a window after an unexpected switch.
+    internal static readonly AsyncLocal<bool> RequireExistingFocus = new();
     internal static async Task EnsureForeground(string window, CancellationToken stop)
     {
         if (DesktopTools.IsForeground(window)) return;
+        if (RequireExistingFocus.Value) throw new CageException("CG302", "前台窗口已变化，队列已停止。");
         await DesktopTools.SwitchWindow(window, stop);
         if (!DesktopTools.IsForeground(window))
             throw new CageException("CG351", $"无法把窗口 {window} 切到前台。");

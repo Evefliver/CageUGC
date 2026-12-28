@@ -48,9 +48,8 @@ internal static class UsageNotice
         throw new InvalidOperationException("使用声明内容缺失：未找到随附的 使用声明.md 或内置资源 assets/usage-notice.md。");
     }
 
-    internal static DockPanel Page()
+    internal static StackPanel Body()
     {
-        var page = Ui.Page(Title);
         var body = new StackPanel { MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(4, 0, 14, 12) };
         using var reader = new StringReader(LoadText());
         while (reader.ReadLine() is { } line)
@@ -73,6 +72,13 @@ internal static class UsageNotice
         var linkLine = new TextBlock { Margin = new(0, 18, 0, 0) };
         linkLine.Inlines.Add(link);
         body.Children.Add(linkLine);
+        return body;
+    }
+
+    internal static DockPanel Page()
+    {
+        var page = Ui.Page(Title);
+        var body = Body();
         page.Children.Add(Ui.Style(new Border { Padding = new(17, 13, 16, 6), Child = new ScrollViewer
         {
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body

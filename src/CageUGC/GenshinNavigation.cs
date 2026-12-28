@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Text.Json;
 
 namespace CageUGC;
@@ -25,7 +26,7 @@ internal static class GenshinNavigation
     internal static readonly Operation[] Scripts =
     [
         new("yx.open-local-archives", "my_qiyu", "识别原神当前页面并打开本地存档列表。需要离开正在编辑的存档时，使用 yx.save-exit。"),
-        new("yx.open-editor", "editor", "进入编辑器并验证完成加载。可用 archiveName 核对本地列表首张卡片的完整名称。"),
+        new("yx.open-editor", "editor", "进入编辑器并验证完成加载。可用 archiveName 在可见卡片和后续页中精确查找并复核名称。"),
         new("yx.open-system-menu", "drawer", "从编辑器进入系统菜单。"),
         new("yx.open-external-system", "external_system", "从编辑器进入外部系统管理。"),
         new("yx.open-achievement", "achievement", "进入外部系统管理后打开默认成就编辑框。"),
@@ -42,6 +43,99 @@ internal static class GenshinNavigation
 
     private static AnchorDef[] Definitions() => Anchors.Load().Where(d => d.Name.StartsWith("yx.", StringComparison.OrdinalIgnoreCase) ||
         d.Name.StartsWith("genshin.", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+    internal static void Refine(Bitmap frame, IEnumerable<AnchorDef> definitions, List<Anchors.Hit> hits)
+    {
+        if (frame.Width != 960 || frame.Height is < 561 or > 565) return;
+        // A dark sky or snow can depress the world-template score. Require
+        // independent HUD features before accepting a borderline match.
+        int world = hits.FindIndex(h => h.Name == World && !h.Matched && h.Score >= .82);
+        if (world >= 0 && !hits.Any(h => h.Matched) && WorldHud(frame))
+            hits[world] = hits[world] with { Matched = true };
+        int system=hits.FindIndex(h=>h.Name==Systems && h.Matched);
+        if(system>=0)
+        {
+            // Settings and external systems have the same blue sidebar pill.
+            // The longer title and the otherwise empty left list distinguish them.
+            int title=0,otherItems=0;
+            for(int y=152;y<166;y++)for(int x=265;x<278;x++)
+                if(SceneMotion.Luma(frame.GetPixel(x,y).ToArgb())>110)title++;
+            for(int y=194;y<265;y+=2)for(int x=225;x<292;x+=2)
+                if(SceneMotion.Luma(frame.GetPixel(x,y).ToArgb())>145)otherItems++;
+            if(title<7 || otherItems>24)hits[system]=hits[system] with{Matched=false};
+        }
+        int tile = hits.FindIndex(item => item.Name == Expanded);
+        if (tile >= 0 && hits.Any(item => item.Name == Paimon && item.Matched))
+        {
+            var def = definitions.FirstOrDefault(item => item.Name == Expanded);
+            if (def != null && Anchors.LocateRow(frame, def) is { } location)
+                hits[tile] = hits[tile] with { Score = Math.Round(location.Score, 4), Matched = true, CenterY = location.CenterY };
+        }
+
+        // Level-specific assets change the left pane. Verify the fixed nine
+        // dots and folder icon as additional evidence at the calibrated size.
+        int editor = hits.FindIndex(hit => hit.Name == Editor && !hit.Matched);
+        if (editor < 0 || hits.Any(hit => hit.Matched)) return;
+        bool controls=EditorButtons(frame);
+        if(controls && hits[editor].Score>=.89 ||
+            EditorToolbar(frame) && (controls || EditorButtons(frame,true)))
+            hits[editor]=hits[editor] with{Matched=true};
+    }
+
+    // Background terrain is visible through the semi-transparent left panel.
+    // A second, independent check uses the active blue tool in the centered
+    // toolbar, a dark rounded strip and at least two bright glyphs.
+    internal static bool EditorToolbar(Bitmap frame)
+    {
+        int blue=0,dark=0,lit=0;
+        for(int x=411;x<550;x+=2)
+        for(int y=45;y<59;y+=2)
+        {
+            var c=frame.GetPixel(x,y);
+            if(c.B>179 && c.B-c.R>85 && c.G>=80)blue++;
+            if(c.R is >=19 and <87 && c.B-c.R is >=4 and <=49)dark++;
+            if(c.R>150 && c.G>150 && c.B>150)lit++;
+        }
+        return blue is >=36 and <=165 && dark>=184 && lit>=12;
+    }
+
+    internal static bool EditorButtons(Bitmap frame,bool interpolated=false)
+    {
+        int Light(int x,int y)=>SceneMotion.Luma(frame.GetPixel(x,y).ToArgb());
+        int lit=0,contrast=0;
+        foreach(int y in new[]{29,33,36})
+        foreach(int x in new[]{12,15,19})
+        {
+            int value=Light(x,y);
+            if(value>(interpolated?132:155))lit++;
+            contrast+=value-Light(x,31);
+        }
+        return lit>=8 && contrast>=9*(interpolated?39:64) && Light(45,33)>177 &&
+            Light(39,33)<138 && Light(53,33)<138 && Light(15,27)<124;
+    }
+
+    private static bool WorldHud(Bitmap image)
+    {
+        int light = 0,health = 0,icons = 0;
+        for(int y=34;y<=60;y+=2)
+        for(int x=14;x<=47;x+=2)
+            if (SceneMotion.Luma(image.GetPixel(x,y).ToArgb()) > 221) light++;
+        for(int y=522;y<535;y++)
+        for(int x=410;x<490;x+=2)
+        {
+            var p=image.GetPixel(x,y);
+            if(p.G>150 && p.G-p.B>80 && p.R>80) health++;
+        }
+        for(int j=0;j<6;j++)
+        {
+            int pixels=0;
+            for(int y=34;y<60;y+=2)
+            for(int x=705+41*j;x<735+41*j;x+=2)
+                if (SceneMotion.Luma(image.GetPixel(x,y).ToArgb())>214) pixels++;
+            if (pixels is >= 18 and <= 170) icons++;
+        }
+        return light is >= 35 and <= 190 && icons>=4 && health>=40;
+    }
 
     internal static Task<Anchors.State> State(JsonElement args, CancellationToken stop) => Anchors.PageState(Window(args), stop, Definitions());
 
@@ -79,10 +173,34 @@ internal static class GenshinNavigation
 
         async Task WaitFor(int timeout, params string[] pages)
         {
-            var result = await Anchors.Wait(window, pages, timeout, stop, requireBest: true, definitions: defs);
-            state = result.State;
+            // The official node editor can take focus while the selected
+            // level opens. Only restore this specific game after our own open.
+            bool loading=pages.Length==1 && pages[0]==Editor && timeout>=30000;
+            long end=started.ElapsedMilliseconds+timeout;
+            int attempts=0;
+            Anchors.WaitResult result;
+            do
+            {
+                int left=Math.Max(100,(int)(end-started.ElapsedMilliseconds));
+                result=await Anchors.Wait(window,pages,loading?Math.Min(1250,left):left,stop,requireBest:true,definitions:defs);
+                state=result.State;
+                if(!loading)break;
+                if(!DesktopTools.IsForeground(window))
+                {
+                    var active=DesktopTools.ForegroundTarget();
+                    if(active.Process!="BeyondEditor" || ++attempts>2)
+                        throw new CageException("CG352","打开存档后前台已更换。请先查看窗口，勿重复打开。");
+                    DesktopProtection.Recheck.Value?.Invoke();
+                    await Flows.EnsureForeground(window,stop);
+                    steps.Add(new {action="returnFromSandbox",atMs=started.ElapsedMilliseconds});
+                    continue;
+                }
+                if(result.Reached && state is {Foreground:true,Occluded:false})break;
+            }while(started.ElapsedMilliseconds<end);
+            if(loading && state is not {Foreground:true,Occluded:false})
+                throw new CageException("CG352","存档已请求打开，前台仍未回到原神。");
             if (!result.Reached)
-                throw new CageException("CG352", $"等待 {string.Join(" / ", pages)} 超时，最后识别为 {state?.Page ?? "未知"}。{result.CaptureError}");
+                throw new CageException("CG352", $"等待 {(pages.Length==0?"可识别页面":string.Join(" / ", pages))} 超时，最后识别为 {state?.Page ?? "未知"}。{result.CaptureError}");
         }
 
         async Task Send(string action, double x = 0, double y = 0)
@@ -90,43 +208,29 @@ internal static class GenshinNavigation
             string? before = state?.Page;
             await Flows.EnsureForeground(window, stop);
             var area = WindowCapture.InputArea(window);
-            if ((double)area.Width / area.Height is < 1.64 or > 1.80)
-                throw new CageException("CG352", "当前窗口比例超出已校准范围。请用 cage_window_view 检查窗口几何。");
+            if (state is not { Foreground:true, Occluded:false, Viewport: { Supported:true } viewport })
+                throw new CageException("CG352", "需要原神前台及已校准的渲染区域。");
+            if (action != "key")
+            {
+                var mapped = viewport.Point(x,y);
+                x = mapped[0]; y = mapped[1];
+            }
             var point = WindowCapture.MapPoint(area, x, y);
             await DesktopTools.FlowInput(window, action, action == "key" ? "Escape" : null, point.X, point.Y,
                 action == "scroll" ? -1200 : null, stop, area);
             steps.Add(new { page = before, action, x, y, atMs = started.ElapsedMilliseconds });
         }
 
-        async Task VerifyFirstArchive()
+        async Task ScrollMenu()
         {
-            if (archiveName is null) return;
-            await Flows.EnsureForeground(window, stop);
-            var area = WindowCapture.InputArea(window);
-            using var budget = CancellationTokenSource.CreateLinkedTokenSource(stop);
-            budget.CancelAfter(3500);
-            object recognition;
-            try
-            {
-                while (true)
-                {
-                    try
-                    {
-                        recognition = await DesktopTools.Recognize(window, settings, false, budget.Token,
-                            [0.28, 0.16, 0.169, 0.043], flow: true);
-                        break;
-                    }
-                    catch (CageException error) when (error.Code == "CG301") { await Task.Delay(200, budget.Token); }
-                }
-            }
-            catch (OperationCanceledException) when (!stop.IsCancellationRequested)
-            { throw new CageException("CG352", "核对第一张存档名称超时。"); }
-            var data = JsonSerializer.SerializeToElement(recognition, Store.Wire);
-            var text = Mcp.Str(data.GetProperty("recognition"), "text") ?? "";
-            if (!OcrTargets.Normalize(text).Equals(OcrTargets.Normalize(archiveName), StringComparison.Ordinal) ||
-                WindowCapture.InputArea(window) != area)
-                throw new CageException("CG352", $"首张存档的识别名称「{text}」与指定名称不符。");
-            verifiedArchive = archiveName;
+            var area = WindowCapture.VisibleArea(window);
+            if (state is not { Foreground:true, Occluded:false, Viewport: { Supported:true } viewport } ||
+                state.Page is not (Paimon or Collapsed))
+                throw new CageException("CG352","请先确认派蒙菜单和滚动区域。");
+            var drag = JsonSerializer.SerializeToElement(new { point = viewport.Point(376d/960, 250d/563),
+                toPoint = viewport.Point(376d/960, 544d/563), holdMs = 70, durationMs = 225, releaseDelayMs = 40 });
+            await DesktopTools.Gesture(window, InputGesture.Parse("drag", drag, area), stop, area);
+            steps.Add(new { page = state?.Page, action = "scrollbar", atMs = started.ElapsedMilliseconds });
         }
 
         try
@@ -155,7 +259,8 @@ internal static class GenshinNavigation
                     case Paimon when page is not ("save_exit" or "close_paimon"):
                         for (int scroll = 0; scroll < 8 && state?.Page == Paimon; scroll++)
                         {
-                            await Send("scroll", 0.2315, 0.659);
+                            if (scroll == 0) await ScrollMenu();
+                            else await Send("scroll", 0.2315, 0.659);
                             var next = await Anchors.Wait(window, [Collapsed, Expanded], 320, stop, requireBest: true, definitions: defs);
                             state = next.State ?? state;
                             if (next.Reached) break;
@@ -165,15 +270,34 @@ internal static class GenshinNavigation
                         break;
                     case Collapsed when page is not ("save_exit" or "close_paimon"):
                         await Send("click", 0.0926, 0.947);
-                        await WaitFor(5500, Expanded);
+                        var opened = await Anchors.Wait(window, [Expanded], 650, stop, requireBest: true, definitions: defs);
+                        state = opened.State;
+                        if (!opened.Reached)
+                        {
+                            if (state?.Page is not (Paimon or Collapsed))
+                                throw new CageException("CG352", "派蒙菜单已改变，请重新观察。");
+                            await ScrollMenu();
+                            await WaitFor(2500, Expanded);
+                        }
                         break;
                     case Expanded when page is not ("save_exit" or "close_paimon"):
-                        await Send("click", 0.3465, 0.928);
+                        double TileY(Anchors.State screen) => screen.Pages.First(p => p.Name == Expanded).CenterY ?? .928;
+                        double y = TileY(state!);
+                        await Task.Delay(85, stop);
+                        state = await Anchors.PageState(window, stop, defs);
+                        if (state.Page != Expanded || !state.Foreground || state.Occluded || Math.Abs(TileY(state) - y) > .008)
+                            throw new CageException("CG352", "我的奇域入口仍在滚动或已被遮挡，请重新观察。");
+                        await Send("click", .3465, TileY(state));
                         await WaitFor(18000, Archives);
                         break;
                     case Archives when target is Editor or Drawer or Systems or Achievement:
-                        await VerifyFirstArchive();
-                        await Send("click", 0.41186, 0.32447);
+                        var chosen = await ArchiveGrid.Find(window,archiveName,CloneAudio.Number(args,"maxPages",4,1,12),settings,stop);
+                        if (WindowCapture.VisibleArea(window)!=chosen.Area) throw new CageException("CG352","存档页面已变化。");
+                        var hit = WindowCapture.MapPoint(chosen.Area,chosen.Card.Edit[0],chosen.Card.Edit[1]);
+                        await DesktopTools.FlowInput(window,"click",null,hit.X,hit.Y,null,stop,chosen.Area);
+                        verifiedArchive = archiveName;
+                        steps.Add(new { page = Archives, action = "edit", index = chosen.Page, chosen.Card.Row, chosen.Card.Column,
+                            atMs=started.ElapsedMilliseconds });
                         await WaitFor(50000, Editor);
                         break;
                     case Loading when archiveName is null && target is Editor or Drawer or Systems or Achievement:

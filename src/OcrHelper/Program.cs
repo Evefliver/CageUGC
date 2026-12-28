@@ -17,7 +17,27 @@ namespace CageUGC.Ocr
             if (args.Length is < 1 or > 2) return 2;
             try
             {
-                Console.WriteLine(Recognize(args[0], args.Length == 2 ? args[1] : null).GetAwaiter().GetResult());
+                var language = args.Length == 2 ? args[1] : null;
+                var engine = string.IsNullOrWhiteSpace(language) ? OcrEngine.TryCreateFromUserProfileLanguages() :
+                    OcrEngine.TryCreateFromLanguage(new Language(language));
+                if (engine == null)
+                    throw new InvalidOperationException("No installed Windows OCR language was available for the selected language.");
+
+                if (args[0] == "--stdio")
+                {
+                    // Each request is one Base64 JPEG, each response a single JSON line.
+                    string line;
+                    while ((line = Console.ReadLine()) != null)
+                    {
+                        using (var image = new MemoryStream(Convert.FromBase64String(line), false))
+                            Console.WriteLine(Recognize(image, engine).GetAwaiter().GetResult());
+                    }
+                }
+                else
+                {
+                    using (var image = File.OpenRead(args[0]))
+                        Console.WriteLine(Recognize(image, engine).GetAwaiter().GetResult());
+                }
                 return 0;
             }
             catch (Exception error)
@@ -27,14 +47,8 @@ namespace CageUGC.Ocr
             }
         }
 
-        private static async Task<string> Recognize(string path, string language)
+        private static async Task<string> Recognize(Stream input, OcrEngine engine)
         {
-            var engine = string.IsNullOrWhiteSpace(language) ? OcrEngine.TryCreateFromUserProfileLanguages() :
-                OcrEngine.TryCreateFromLanguage(new Language(language));
-            if (engine == null)
-                throw new InvalidOperationException("No installed Windows OCR language was available for the selected language.");
-
-            using (var input = File.OpenRead(path))
             using (var stream = input.AsRandomAccessStream())
             {
                 var decoder = await BitmapDecoder.CreateAsync(stream);

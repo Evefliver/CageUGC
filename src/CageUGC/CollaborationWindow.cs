@@ -38,7 +38,29 @@ internal static class CollaborationWindow
         var rules = Ui.Grid(("规则名", "Name", 0), ("优先级", "Priority", 76), ("默认秒数", "DefaultSeconds", 90),
             ("单次上限", "MaxSeconds", 90), ("累计上限", "MaxTotalSeconds", 90));
         Button? copyLead = null, copyWorker = null, remove = null, grant = null, deny = null, revoke = null;
-        var (setup, roster) = Ui.ResponsiveColumns(Tab(tabs, "连接与保护"), 660, 1, 1);
+        var management = new StackPanel { Margin = new(13) };
+        var sections = new List<Expander>();
+        StackPanel Section(string label, bool expanded = false)
+        {
+            var body = new StackPanel { Margin = new(6,7,6,10) };
+            var title = Ui.Style(new TextBlock {Text=label,Margin=new(8,4,0,4)}, "SectionTitle");
+            var block = new Expander { Header=title, IsExpanded=expanded, Content=body, Padding=new(4),
+                HorizontalContentAlignment=HorizontalAlignment.Stretch };
+            block.SetResourceReference(Control.ForegroundProperty, "Ink");
+            block.Expanded += (_,e) =>
+            {
+                if(e.OriginalSource!=block) return;
+                foreach(var other in sections)if(other!=block)other.IsExpanded=false;
+                block.Dispatcher.BeginInvoke(()=>block.BringIntoView(new Rect(0,0,15,36)));
+            };
+            sections.Add(block);
+            management.Children.Add(block);
+            var line=new Border {Height=1,Margin=new(4,7,4,7)};
+            line.SetResourceReference(Border.BackgroundProperty,"Line");
+            management.Children.Add(line);
+            return body;
+        }
+        var (setup, roster) = Ui.ResponsiveColumns(Section("成员与权限",true), 660, 1, 1);
         SettingsWindow.Label(setup, "MCP 模式");
         var mode = new ComboBox { ItemsSource = Modes, SelectedIndex = options.Enabled ? (options.BuiltIn ? 2 : 1) : 0, Width = 234,
             HorizontalAlignment = HorizontalAlignment.Left };
@@ -114,7 +136,7 @@ internal static class CollaborationWindow
                 tabs.SelectedItem = hub;
             });
 
-        var dispatch = Tab(tabs, "租约调度");
+        var dispatch = Section("分身租约");
         var stateLine = Ui.Info("刷新后可查看当前分身的状态。");
         dispatch.Children.Add(stateLine);
         requests.Height = 180;
@@ -133,7 +155,7 @@ internal static class CollaborationWindow
             });
         dispatch.Children.Add(Ui.Info("外部调度模式由调度者的 MCP 工具处理申请；内置调度模式可以在这里批准。"));
 
-        var share = Tab(tabs, "共享资料");
+        var share = Tab(tabs, "共享工作区");
         var sharedPath = Ui.Info(SharedWork.Root);
         share.Children.Add(sharedPath);
         var sharedActions = SettingsWindow.Row(share);
@@ -171,7 +193,7 @@ internal static class CollaborationWindow
         });
         documentBody.Children.Add(note);
 
-        var rulePage = Tab(tabs, "租期规则");
+        var rulePage = Section("租期规则");
         rulePage.Children.Add(Ui.Info("优先级高的任务排在前面。长租期须由调度者批准，并在暂停、断线或累计到期时收回。"));
         rules.Height = 154;
         rulePage.Children.Add(rules);
@@ -215,7 +237,7 @@ internal static class CollaborationWindow
             ShowMessage("已移除选中的自定义规则。");
         }));
 
-        var assistant = Tab(tabs, "内置助手");
+        var assistant = new StackPanel { Margin=new(6,0,6,8) };
         assistant.Children.Add(Ui.Info("用程序工具完成常见任务。可使用“然后”组合最多三步。"));
         var examples = new ComboBox { ItemsSource = BuiltInAssistant.Examples, SelectedIndex = -1, Width = 248,
             HorizontalAlignment = HorizontalAlignment.Left };
@@ -225,6 +247,22 @@ internal static class CollaborationWindow
         var output = Ui.Report();
         output.Height = 165;
         var taskActions = SettingsWindow.Row(assistant);
+        var voice=SettingsWindow.Action(taskActions,"语音输入（实验性）",async ()=>await Execute(async ()=>
+        {
+            ShowMessage("正在听取一条本机指令，请说出列表中的任务…");
+            string heard=await StudioProcess.Execute(Path.Combine(AppContext.BaseDirectory,"CageUGC.Voice.exe"),
+                AppContext.BaseDirectory,["--listen",..BuiltInAssistant.Examples],stop.Token,12);
+            if(heard is "" or "no-language" or "no-match" or "unavailable")
+            {
+                ShowMessage(heard=="no-match"?"没有听清，请选择或输入指令。":"请检查 Windows 简体中文语音识别和麦克风权限。也可直接输入。",true);
+                return;
+            }
+            var steps=BuiltInAssistant.Plan(heard);
+            task.Text=heard;
+            output.Text=string.Join(Environment.NewLine,steps.Select((step,i)=>$"{i+1}. {step.Title}"));
+            ShowMessage("已填入指令。请核对后再点执行。");
+        }));
+        voice.ToolTip="点击后使用本机麦克风短时听写。只填写任务，不自动执行。";
         SettingsWindow.Action(taskActions, "预览步骤", () => Try(() =>
             output.Text = string.Join(Environment.NewLine, BuiltInAssistant.Plan(task.Text).Select((step, index) => $"{index + 1}. {step.Title} · {step.Tool}"))));
         Ui.Style(SettingsWindow.Action(taskActions, "执行任务", async () => await Execute(async () =>
@@ -236,39 +274,48 @@ internal static class CollaborationWindow
             var result = await BuiltInAssistant.Run(task.Text, call => Mcp.Route(null, actor, call, stop.Token));
             using var parsed = JsonDocument.Parse(result.Text);
             output.Text = JsonSerializer.Serialize(parsed.RootElement, Store.Json);
-            ShowMessage(result.IsError ? "执行已停止，详情见回执。" : "任务已完成。", result.IsError);
+            ShowMessage(result.Succeeded ? "任务已完成。" : "执行已停止，详情见回执。", !result.Succeeded);
         })), "Primary");
         assistant.Children.Add(output);
 
-        var accessTab = tabs.Items[0];
-        var leaseTab = tabs.Items[1];
-        var documentsTab = tabs.Items[2];
-        var initial = tabs.Items[initialTab];
+        var documentsTab = tabs.Items[0];
+        var teamTab = new TabItem { Header="连接与调度", Content=new ScrollViewer
+            { Content=management, VerticalScrollBarVisibility=ScrollBarVisibility.Auto } };
+        tabs.Items.Add(teamTab);
+        sections[1].Expanded += async (_,e) =>
+        {
+            if(e.OriginalSource==sections[1] && options.Enabled && Sessions.Child()!=null) await Execute(RefreshTeam);
+        };
         if (sessions != null)
         {
             if (sessions.Parent is TabItem previous) previous.Content = null;
             hub.Content = sessions;
             tabs.Items.Insert(0, hub);
-            sessions.OpenAccess = () => tabs.SelectedItem = accessTab;
+            var board=new DispatchPage(owner,sessions,()=>tabs.SelectedItem=hub,stop.Token);
+            tabs.Items.Insert(1,new TabItem{Header="任务看板",Content=board.Root});
+            sessions.ShowAssistant(assistant);
             sessions.OpenDocuments = () => tabs.SelectedItem = documentsTab;
-            sessions.OpenLease = async id =>
-            {
-                tabs.SelectedItem = leaseTab;
-                await Execute(async () =>
-                {
-                    await RefreshTeam();
-                    requests.SelectedItem = requests.Items.OfType<RequestRow>().FirstOrDefault(item => item.Worker == id);
-                });
-            };
             SettingsWindow.Action(sharedActions, "用于 AI 任务", () => Try(() =>
             {
                 if (notes.SelectedItem is not DocumentRow row) throw new CageException("CG822", "请先选择共享文档。");
                 sessions.LoadNote(row.Key);
                 tabs.SelectedItem = hub;
             }));
-            dialog.Closed += (_, _) => hub.Content = null;
+            dialog.Closed += (_, _) =>
+            {
+                if(hub.Content==sessions){hub.Content=null;sessions.ShowAssistant(null);sessions.OpenDocuments=null;}
+            };
         }
-        tabs.SelectedItem = initialTab == 0 && sessions != null ? hub : initial;
+        dialog.Tag=(Action<int>)(pageIndex=>
+        {
+            options=TeamOptions.Load();
+            if(pageIndex>=0)tabs.SelectedIndex=pageIndex;
+            mode.SelectedIndex=options.Enabled?(options.BuiltIn?2:1):0;
+            RefreshWorkers();RefreshRules();
+            if(pageIndex==3)sections[0].IsExpanded=true;
+        });
+        if(sessions!=null)tabs.SelectedIndex=Math.Clamp(initialTab,0,tabs.Items.Count-1);
+        else tabs.SelectedItem=initialTab==2?documentsTab:teamTab;
         tabs.SelectionChanged += (_, args) =>
         {
             if (args.Source != tabs) return;

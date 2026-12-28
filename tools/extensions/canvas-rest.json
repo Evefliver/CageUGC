@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "canvas-rest",
+  "title": "画布助手 · REST",
+  "transport": "rest",
+  "url": "http://127.0.0.1:46282",
+  "tools": [
+    {
+      "name": "fit_canvas",
+      "description": "计算图片等比居中后的尺寸和位置。",
+      "method": "POST",
+      "path": "/fit",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "width",
+          "height"
+        ],
+        "properties": {
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          },
+          "canvasWidth": {
+            "type": "integer",
+            "default": 1600
+          },
+          "canvasHeight": {
+            "type": "integer",
+            "default": 900
+          }
+        }
+      }
+    },
+    {
+      "name": "info",
+      "description": "查看示例版本",
+      "path": "/info",
+      "method": "GET",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ]
+}

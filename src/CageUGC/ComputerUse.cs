@@ -11,7 +11,7 @@ namespace CageUGC;
 // Skylark-style fast path: UI Automation controls are addressed by refs, every snapshot has a
 // revision, actions are checked against the live element before they run, and verification uses
 // local UIA state instead of another screenshot + model round trip.
-internal static class ComputerUse
+internal static partial class ComputerUse
 {
     private const int NodeLimit = 170;
     private const int RawLimit = 1400;
@@ -23,7 +23,8 @@ internal static class ComputerUse
 
     private static readonly AutomationProperty[] CachedProperties =
     [
-        AutomationElement.NameProperty, AutomationElement.ControlTypeProperty,
+        AutomationElement.NameProperty, AutomationElement.ControlTypeProperty, AutomationElement.AutomationIdProperty,
+        AutomationElement.IsPasswordProperty, AutomationElement.IsKeyboardFocusableProperty,
         AutomationElement.IsEnabledProperty, AutomationElement.IsOffscreenProperty,
         AutomationElement.BoundingRectangleProperty, AutomationElement.HasKeyboardFocusProperty
     ];
@@ -39,7 +40,7 @@ internal static class ComputerUse
         public string[] Actions = [];
         public bool Enabled = true;
         public bool Focused;
-        public bool Focusable;
+        public bool Focusable,Protected;
         public bool Offscreen;
         public void SetState(string value) => State = value;
         public string? State;
@@ -48,6 +49,7 @@ internal static class ComputerUse
 
     private sealed class Snapshot
     {
+        public string? Owner=OperationTiming.Current.Value?.ActorInstance;
         public long Rev;
         public IntPtr Hwnd;
         public string WindowHex = "";
@@ -62,17 +64,43 @@ internal static class ComputerUse
         public int Signature;
     }
 
+    internal static JsonElement? NamedClick(string window, string target, string? role)
+    {
+        lock (Sync)
+        {
+            var snapshot = SnapshotByName(window, target, role);
+            if (!snapshot.Nodes.Any(n => n.Name.Equals(target, StringComparison.OrdinalIgnoreCase)
+                && (role == null || n.Role.Equals(role, StringComparison.OrdinalIgnoreCase)))) return null;
+            var node = FindNode(snapshot, null, target, role);
+            string action = node.Actions.Contains("invoke") ? "invoke" : "click";
+            return JsonSerializer.SerializeToElement(new { action = "ui", ui = new
+                { action, rev = snapshot.Rev, @ref = node.Ref, name = node.Name, role = node.Role } });
+        }
+    }
+
+    internal static object? AccessibleView(string window,string scope="all")
+    {
+        lock (Sync)
+        {
+            var state = CaptureLocked(window);
+            return state.Nodes.Any(n => !n.Offscreen && n.Actions.Length > 0 && n.Role != "Window")
+                ? View(state,scope) : null;
+        }
+    }
+
     internal static object Handle(JsonElement args, bool inputAllowed, CancellationToken stop = default)
     {
         stop.ThrowIfCancellationRequested();
         string action = (Mcp.Str(args, "action") ?? "observe").Trim().ToLowerInvariant();
+        string scope=Scope(args);
+        if(action=="diff")return Diff(Mcp.Str(args,"window"),Mcp.Num(args,"rev"),scope);
         if (action is "observe" or "snapshot")
         {
-            lock (Sync) return SnapshotView(CaptureLocked(Mcp.Str(args, "window")));
+            lock (Sync) return View(CaptureLocked(Mcp.Str(args, "window")),scope);
         }
         if (action == "wait") return Wait(args, stop);
         if (!inputAllowed || DesktopTools.LiveInputAllowed?.Invoke() == false)
-            throw new CageException("CG309", "cage_ui 的读写动作需要 MCP 键鼠权限。请在工作台打开「允许 AI 向分身前台窗口发送键鼠」，或仅进行 observe。");
+            throw new CageException("CG309", "cage_ui 控件操作需工作台授予 MCP 键鼠权限。只读时可用 observe、diff 或 wait。");
         if (DesktopProtection.Paused) throw new CageException("CG310", "分身保护正在暂停自动操作。");
         DesktopProtection.Recheck.Value?.Invoke();
         return Act(args, action);
@@ -117,6 +145,7 @@ internal static class ComputerUse
 
     private static Snapshot CaptureLocked(string? windowSpec)
     {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Recognition);
         var timer = Stopwatch.StartNew();
         IntPtr hwnd = ResolveWindow(windowSpec);
         _ = GetWindowThreadProcessId(hwnd, out uint rawPid);
@@ -160,6 +189,7 @@ internal static class ComputerUse
             var node = new Node
             {
                 Element = element, Role = role, Name = Clean(current.Name), Enabled = current.IsEnabled,
+                Protected=current.IsPassword, AutomationId=current.AutomationId??"",Focusable=current.IsKeyboardFocusable,
                 Focused = current.HasKeyboardFocus, Offscreen = current.IsOffscreen
             };
             var rect = current.BoundingRectangle;
@@ -178,6 +208,7 @@ internal static class ComputerUse
     // we fall back to a full snapshot so case-insensitive matching and diagnostics stay the same.
     private static Snapshot SnapshotByName(string? windowSpec, string name, string? role)
     {
+        using var measured = new OperationTiming.Measurement(OperationTiming.Phase.Recognition);
         var timer = Stopwatch.StartNew();
         IntPtr hwnd = ResolveWindow(windowSpec);
         AutomationElementCollection found;
@@ -196,6 +227,14 @@ internal static class ComputerUse
             if (!string.IsNullOrWhiteSpace(role) && !string.Equals(node.Role, role.Trim(), StringComparison.OrdinalIgnoreCase)) continue;
             nodes.Add(node);
         }
+        // WPF often exposes the button caption as a second matching Text node.
+        // Collapse only direct children whose matching parent owns the action.
+        if (nodes.Count > 1 && string.IsNullOrWhiteSpace(role))
+        {
+            var controls = nodes.Where(n => n.Actions.Length > 0).ToArray();
+            if (controls.Length > 0)
+                nodes.RemoveAll(n => n.Role == "Text" && IsControlCaption(n.Element, controls));
+        }
         if (nodes.Count == 0) return CaptureLocked(windowSpec);
         for (int i = 0; i < nodes.Count; i++) nodes[i].Ref = "e" + i;
         _ = GetWindowThreadProcessId(hwnd, out uint rawPid);
@@ -213,6 +252,19 @@ internal static class ComputerUse
             throw new CageException("CG322", $"「{name}」匹配到 {nodes.Count} 个控件；请提供 role 或改用 rev+ref。候选：" +
                 string.Join("；", nodes.Take(6).Select(n => $"{n.Ref} {n.Role}")) + $"；rev={snapshot.Rev}");
         return snapshot;
+    }
+
+    private static bool IsControlCaption(AutomationElement label, Node[] controls)
+    {
+        try
+        {
+            var parent = TreeWalker.ControlViewWalker.GetParent(label);
+            return parent != null && controls.Any(n => Automation.Compare(n.Element, parent));
+        }
+        catch (Exception e) when (e is ElementNotAvailableException or COMException or InvalidOperationException)
+        {
+            return false;
+        }
     }
 
     private static Node[] ReadNodes(IntPtr hwnd, out bool truncated)
@@ -284,7 +336,7 @@ internal static class ComputerUse
             Name = name,
             Enabled = current.IsEnabled,
             Focused = current.HasKeyboardFocus,
-            Focusable = false,
+            Focusable = current.IsKeyboardFocusable, Protected=current.IsPassword, AutomationId=current.AutomationId??"",
             Offscreen = current.IsOffscreen
         };
         var rect = current.BoundingRectangle;
@@ -299,6 +351,7 @@ internal static class ComputerUse
 
     private static void EnrichState(Node node, string role)
     {
+        if(node.Protected){node.State="protected";return;}
         if (role == "CheckBox")
         {
             if (TryPattern<TogglePattern>(node, TogglePattern.Pattern, out var toggle))
@@ -442,7 +495,7 @@ internal static class ComputerUse
             if (!now.IsEnabled) throw Stale("控件已禁用");
             string role = now.ControlType?.ProgrammaticName ?? "";
             if (role.StartsWith("ControlType.", StringComparison.Ordinal)) role = role["ControlType.".Length..];
-            if (role != node.Role || Clean(now.Name) != node.Name) throw Stale("控件名称或角色已变化");
+            if (role != node.Role || Clean(now.Name) != node.Name || now.IsPassword!=node.Protected || node.AutomationId.Length>0 && now.AutomationId!=node.AutomationId) throw Stale("控件名称或角色已变化");
             var rect = now.BoundingRectangle;
             if (rect.IsEmpty || Math.Abs(rect.X - node.X) > 1.5 || Math.Abs(rect.Y - node.Y) > 1.5 ||
                 Math.Abs(rect.Width - node.W) > 1.5 || Math.Abs(rect.Height - node.H) > 1.5)
@@ -490,7 +543,7 @@ internal static class ComputerUse
             string? roleArg = Mcp.Str(args, "role");
             Snapshot snapshot = requestedRev is int rev
                 ? (SnapshotByRev(rev) ?? throw Stale($"rev {rev} 已被更晚的快照取代或不存在"))
-                : (string.IsNullOrWhiteSpace(refArg) && !string.IsNullOrWhiteSpace(nameArg)
+                : (Mcp.Flag(args,"delta")!=true && string.IsNullOrWhiteSpace(refArg) && !string.IsNullOrWhiteSpace(nameArg)
                     ? SnapshotByName(Mcp.Str(args, "window"), nameArg, roleArg)
                     : CaptureLocked(Mcp.Str(args, "window")));
             if (requestedRev is not null && Mcp.Str(args, "window") is { Length: > 0 } wanted &&
@@ -502,8 +555,15 @@ internal static class ComputerUse
                 throw Stale("目标窗口已由其他应用占用");
             VerifyLive(snapshot, node);
             string? value = ValueArg(args);
-            string? beforeValue = action == "set_value" ? ReadUndoValue(node) : null;
-            string detail = Perform(snapshot, node, action, value);
+            string? beforeValue = action == "set_value" && !node.Protected ? ReadUndoValue(node) : null;
+            DesktopProtection.Recheck.Value?.Invoke();
+            if (DesktopProtection.Paused || DesktopTools.LiveInputAllowed?.Invoke() == false)
+                throw new CageException("CG309", "输入授权已撤回。");
+            if (Flows.RequireExistingFocus.Value && !DesktopTools.IsForeground(snapshot.WindowHex))
+                throw Stale("前台窗口已变化");
+            string detail;
+            using (new OperationTiming.Measurement(OperationTiming.Phase.Input))
+                detail = Perform(snapshot, node, action, value);
             string? undoAction = action switch
             {
                 "set_value" => beforeValue is null ? null : "set_value",
@@ -521,7 +581,7 @@ internal static class ComputerUse
             {
                 action, window = snapshot.WindowHex, process = snapshot.ProcessName, name = node.Name, role = node.Role, value, returnState = false
             }, Store.Wire);
-            AutomationJournal.RecordUi(action, snapshot.WindowHex, node.Name, node.Role, recorded, false, undoJson, redoJson);
+            if(!node.Protected)AutomationJournal.RecordUi(action, snapshot.WindowHex, node.Name, node.Role, recorded, false, undoJson, redoJson);
             var target = new Dictionary<string, object?> { ["ref"] = node.Ref, ["role"] = node.Role, ["name"] = node.Name };
             if (Mcp.Flag(args, "returnState") == false)
                 return new { ok = true, action, target, detail, ms = Math.Round(timer.Elapsed.TotalMilliseconds, 2) };
@@ -532,7 +592,9 @@ internal static class ComputerUse
             return new
             {
                 ok = true, action, target, detail, ms = Math.Round(timer.Elapsed.TotalMilliseconds, 2),
-                changed = after.Signature != snapshot.Signature, state = SnapshotView(after)
+                changed = after.Signature != snapshot.Signature, state = Mcp.Flag(args,"delta")==true &&
+                    snapshot.Hwnd==after.Hwnd && snapshot.Pid==after.Pid && snapshot.Owner==after.Owner
+                    ? Difference(snapshot,after,Scope(args)):View(after,Scope(args))
             };
         }
     }

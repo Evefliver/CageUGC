@@ -62,6 +62,13 @@ internal static class PreviewTests
                         Toggle();
                         viewer.ApplyPreviewSignal("begin");
                         viewer.ApplyPreviewSignal("end");
+                        Check("coalesced preview stays minimized", false, true);
+                        await Task.Delay(300);
+                        viewer.ApplyPreviewSignal("begin");
+                        await Task.Delay(400);
+                        Check("no restore during next action", false, true);
+                        viewer.ApplyPreviewSignal("end");
+                        await Task.Delay(800);
                         Check("normal restored", false, false);
                         Toggle();
                         Check("enter focused preview", true, false);

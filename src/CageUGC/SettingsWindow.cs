@@ -13,7 +13,7 @@ internal sealed class SettingsWindow : Window
 
     private readonly Settings initial;
     private readonly TextBox game, browser, root, miliastraTools, locale, seconds, pressure, pixels, proxy, analyzer, networkDevice, captureFilter;
-    private readonly ComboBox display;
+    private readonly ComboBox display, gameSize;
     private readonly ComboBox mainTheme, workerTheme;
     private readonly CheckBox audio, audioMonitor, mcpInput, autoConnect, startupProtection;
     private readonly CheckBox followTheme;
@@ -23,7 +23,7 @@ internal sealed class SettingsWindow : Window
     private readonly DataGrid apps;
     private readonly TextBlock notice = new() { TextWrapping = TextWrapping.Wrap, Margin = new(0, 9, 0, 0) };
 
-    internal SettingsWindow(Settings settings)
+    internal SettingsWindow(Settings settings, SoftwareAbout? about = null)
     {
         initial = settings;
         Title = "设置 · CageUGC";
@@ -92,12 +92,42 @@ internal sealed class SettingsWindow : Window
         SyncThemeControls();
 
         var desktop = Tab(tabs, "桌面与视觉");
-        Label(desktop, "显示");
+        Label(desktop, "分身桌面");
         display = new() { SelectedValuePath = nameof(DisplayPreset.Width), DisplayMemberPath = nameof(DisplayPreset.Label),
-            ItemsSource = new[] { 1280, 1600, 1920, 2560 }.Select(width => new DisplayPreset(width)).ToArray(),
+            ItemsSource = new[] { 1280, 1600, 1920, 2560, 3200, 3840 }.Select(width => new DisplayPreset(width)).ToArray(),
             SelectedValue = settings.DisplayWidth, Width = 180, HorizontalAlignment = HorizontalAlignment.Left };
         desktop.Children.Add(display);
-        desktop.Children.Add(Ui.Info("分辨率与声音设置将在下次连接画面时应用。"));
+        Label(desktop,"原神窗口");
+        gameSize = new() { SelectedValuePath=nameof(DisplayPreset.Width),DisplayMemberPath=nameof(DisplayPreset.Label),
+            ItemsSource=GameDisplay.Widths.Select(w=>new DisplayPreset(w)).ToArray(),SelectedValue=settings.GameWidth,
+            Width=220,HorizontalAlignment=HorizontalAlignment.Left };
+        desktop.Children.Add(gameSize);
+        var presetActions=Row(desktop);
+        Action(presetActions,"省资源",()=>Choose(1600,1280,1280));
+        Action(presetActions,"日常试玩",()=>Choose(1920,0,1600));
+        Action(presetActions,"千星小字",()=>Choose(2560,0,2560));
+        Action(presetActions,"浏览器",()=>Choose(1920,(int)gameSize.SelectedValue,1920));
+        var hint=Ui.Info();
+        hint.TextWrapping=TextWrapping.Wrap;
+        desktop.Children.Add(hint);
+        void Explain()
+        {
+            if(display.SelectedValue is not int w || gameSize.SelectedValue is not int g)return;
+            var screen=new System.Drawing.Rectangle(0,0,w,w*9/16);
+            var plan=GameDisplay.Fit(g,screen,screen with { Height=screen.Height-48 });
+            hint.Text=$"预计游戏画面 {GameDisplay.Caption(plan.Width)}。"+
+                (plan.Limited?"选定尺寸放不下，会自动缩小。":"")+
+                "桌面分辨率和声音在下次连接时生效。直接启动原神时按实际工作区适配，已打开的游戏保持原样。";
+        }
+        display.SelectionChanged+=(_,_)=>Explain();
+        gameSize.SelectionChanged+=(_,_)=>Explain();
+        Explain();
+        void Choose(int screen,int client,int ocr)
+        {
+            display.SelectedValue=screen;
+            gameSize.SelectedValue=client;
+            pixels!.Text=ocr.ToString();
+        }
         audio = Ui.Style(new CheckBox { Content = "将分身声音播放到本机", IsChecked = settings.Audio, Margin = new(0, 3, 0, 2) }, "Switch");
         autoConnect = Ui.Style(new CheckBox { Content = "打开 CageUGC 时自动连接本机分身", IsChecked = settings.AutoConnectOnStart,
             Margin = new(0, 3, 0, 12) }, "Switch");
@@ -113,7 +143,7 @@ internal sealed class SettingsWindow : Window
         seconds = Field(Column(columns, 0, null), "采样间隔（秒）", settings.SampleSeconds.ToString());
         pressure = Field(Column(columns, 1, null), "CPU 高负载阈值（%）", settings.PressurePercent.ToString());
         pixels = Field(Column(columns, 2, null), "识别图最大边（像素）", settings.OcrWidth.ToString());
-        locale = Field(desktop, "OCR 语言", settings.OcrLanguage, hint: "留空由 Windows 选择，例如 zh-CN 或 en-US。");
+        locale = Field(desktop, "OCR 语言", settings.OcrLanguage, hint: "留空或 zh-CN 时优先本地中文模型。其他语言使用 Windows 识别。");
         startupProtection = Ui.Style(new CheckBox { Content = "抑制新分身里选中的 Windows 自启动项",
             IsChecked = settings.StartupProtection, Margin = new(0, 8, 0, 5) }, "Switch");
         desktop.Children.Add(startupProtection);
@@ -141,11 +171,21 @@ internal sealed class SettingsWindow : Window
         var minimizeConsequences = Ui.Info("普通预览会在 MCP 键鼠或窗口操作时暂时收起，结束后恢复。首次收起或操作中手动还原时，可在弹窗选择保持最小化或进入专注模式。专注预览置顶，手动最小化后由你恢复。只读截图和 OCR 不触发最小化。");
         minimizeConsequences.TextWrapping = TextWrapping.Wrap;
         automation.Children.Add(minimizeConsequences);
+
+        if (about != null)
+        {
+            tabs.Items.Add(about.Tab);
+            tabs.SelectionChanged += (_, e) =>
+            {
+                if (e.OriginalSource == tabs)
+                    footer.Visibility = tabs.SelectedItem == about.Tab ? Visibility.Collapsed : Visibility.Visible;
+            };
+        }
     }
 
     private sealed record DisplayPreset(int Width)
     {
-        public string Label => $"{Width} × {Width * 9 / 16}";
+        public string Label => GameDisplay.Caption(Width);
     }
 
     private static StackPanel Tab(TabControl control, string title)
@@ -246,7 +286,7 @@ internal sealed class SettingsWindow : Window
             Store.Save(initial with
             {
                 Game = game.Text.Trim(), Browser = browser.Text.Trim(), Projects = root.Text.Trim(), MiliastraTools = miliastraTools.Text.Trim(),
-                DisplayWidth = width, Audio = audio.IsChecked == true, AudioMonitor = audioMonitor.IsChecked == true, SampleSeconds = sampling,
+                DisplayWidth = width, GameWidth = (int)gameSize.SelectedValue, Audio = audio.IsChecked == true, AudioMonitor = audioMonitor.IsChecked == true, SampleSeconds = sampling,
                 PressurePercent = threshold, OcrWidth = size, OcrLanguage = locale.Text.Trim(),
                 Apps = entries.ToArray(), BrowserProxy = proxy.Text.Trim(), Wireshark = analyzer.Text.Trim(),
                 CaptureInterface = networkDevice.Text.Trim(), CaptureFilter = captureFilter.Text.Trim(),

@@ -32,6 +32,7 @@ internal static class Workspace
         if (settings.Game.Length != 0) return Store.Resolve(settings.Game);
         const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
         string[] layouts = ["", @"Genshin Impact Game", @"games\Genshin Impact Game"];
+        var libraries=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
         foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
         {
@@ -46,6 +47,12 @@ internal static class Workspace
                     if (entry?.GetValue("DisplayName") is not string label || label is not ("原神" or "Genshin Impact") ||
                         entry.GetValue("InstallLocation") is not string install || !Path.IsPathFullyQualified(install))
                         continue;
+                    // Some multi-game launchers point the uninstall entry to
+                    // another game in the same library. Probe the registered
+                    // library's official Genshin slot only, never scan drives.
+                    var parent=Directory.GetParent(Path.TrimEndingDirectorySeparator(install));
+                    if(parent?.Name=="PC Games" && parent.Parent?.Name.Equals("TapTap",StringComparison.OrdinalIgnoreCase)==true)
+                        libraries.Add(parent.FullName);
                     foreach (string layout in layouts)
                     foreach (string executable in new[] { "YuanShen.exe", "GenshinImpact.exe" })
                     {
@@ -56,6 +63,12 @@ internal static class Workspace
             }
             catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
             { }
+        }
+        foreach(var library in libraries)
+        {
+            var dir=Path.Combine(library,"197826-原神","games","Genshin Impact Game");
+            var candidate=Path.Combine(dir,"YuanShen.exe");
+            if(File.Exists(candidate) && File.Exists(Path.Combine(dir,"YuanShen_Data","globalgamemanagers")))return candidate;
         }
         return null;
     }
@@ -114,9 +127,10 @@ internal static class Workspace
             if (executable.Equals("launcher.exe", StringComparison.OrdinalIgnoreCase)) launcherArguments.Add("--game=hk4e_cn");
             return Run(path, launcherArguments, shell: false, runAsInvoker: true);
         }
-        int width = settings.DisplayWidth switch { >= 1920 => 1600, >= 1600 => 1280, _ => 1024 };
+        var display=GameDisplay.Current(settings.GameWidth);
+        int width=display.Width;
         return Run(path, ["-screen-fullscreen", "0", "-screen-width", width.ToString(),
-            "-screen-height", (width * 9 / 16).ToString()], shell: false, runAsInvoker: true);
+            "-screen-height", display.Height.ToString()], shell: false, runAsInvoker: true, display: display);
     }
 
     private static object LaunchBrowser(Settings settings)
@@ -157,7 +171,7 @@ internal static class Workspace
     }
 
     private static object Run(string program, IEnumerable<string> arguments, bool shell, string? directory = null,
-        bool allowHandoff = false, bool runAsInvoker = false)
+        bool allowHandoff = false, bool runAsInvoker = false, GameDisplay.Plan? display = null)
     {
         if (!File.Exists(program) || !Path.GetExtension(program).Equals(".exe", StringComparison.OrdinalIgnoreCase))
             throw new CageException("CG205", "可执行文件不存在，或路径没有指向 .exe。");
@@ -185,7 +199,7 @@ internal static class Workspace
             if (process is not null && !process.HasExited && process.SessionId != Sessions.Current)
                 throw new CageException("CG206", "Windows 将启动请求转发给了其他会话。");
             Store.Log("info", "CG200", runAsInvoker ? $"启动请求已提交：{Path.GetFileName(program)}（RUNASINVOKER 兼容层）" : $"启动请求已提交：{Path.GetFileName(program)}");
-            return new { pid = process?.Id, session = Sessions.Current, requested = true };
+            return new { pid = process?.Id, session = Sessions.Current, requested = true, display };
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         { throw new CageException("CG207", "已取消 Windows 授权。", error); }

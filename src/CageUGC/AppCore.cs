@@ -17,8 +17,9 @@ internal static class Program
     {
         try
         {
-            if (args is ["--install-update", var root, var existingPid] && int.TryParse(existingPid, out int parentId) && parentId > 0)
-                return ReleaseUpdate.Install(Path.GetFullPath(root), parentId);
+            if (args is ["--install-update" or "--restore-update", var root, var existingPid] && int.TryParse(existingPid, out int parentId) && parentId > 0)
+                return InstallerWindow.Run(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),parentId,args[0]=="--restore-update");
+            if(args is ["--update-probe",var build])return InstallerWindow.Probe(build);
             if (args is ["mcp", "--session", var target] && int.TryParse(target, out int session) && session > 0)
                 return Mcp.Run(session).GetAwaiter().GetResult();
             if (args is ["mcp", "--auto"]) return Mcp.Run(null).GetAwaiter().GetResult();
@@ -64,20 +65,22 @@ internal static class Program
                 if (!minimized) ShowAlert("运行错误", error.Display);
                 e.Handled = true;
             };
-            if (minimized && !worker && !UsageNotice.Acknowledged) return 2;
+            bool returningUser=UsageNotice.Acknowledged;
+            if (minimized && !worker && !returningUser) return 2;
             if (!worker && !UsageNotice.ConfirmFirstUse()) return 0;
-            var main = new MainWindow(worker, oneClick, migrate, quiet || minimized);
+            var main = new MainWindow(worker, oneClick, migrate, quiet || minimized,
+                announce:!worker&&ReleaseBulletin.NeedsPopup(returningUser));
             app.MainWindow = main;
             app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             int exit = app.Run(main);
-            if (main.UpdatePayload is { } payload) ReleaseUpdate.LaunchInstaller(payload);
+            if (main.UpdatePayload is { } payload) ReleaseUpdate.LaunchInstaller(payload,main.RestoringUpdate);
             return exit;
         }
         catch (Exception exception)
         {
             var error = CageException.From(exception);
             Store.Log("error", error.Code, error.Message + Environment.NewLine + exception.StackTrace);
-            if (args.FirstOrDefault() is "mcp" or "--check-install" or "--start-minimized")
+            if (args.FirstOrDefault() is "mcp" or "--update-probe" or "--check-install" or "--start-minimized")
                 System.Console.Error.WriteLine(error.Display);
             else
                 ShowAlert("启动失败", error.Display);
@@ -97,6 +100,7 @@ internal static class Program
 internal sealed class CageException(string code, string message, Exception? inner = null) : Exception(message, inner)
 {
     internal string Code { get; } = code;
+    internal bool InputStarted { get; set; }
     internal string Display => $"{Code} · {Message}";
 
     internal static CageException From(Exception error, string code = "CG900") => error switch
@@ -117,7 +121,8 @@ internal sealed record Settings
     public string Browser { get; init; } = "";
     public string Projects { get; init; } = "Data/Projects";
     public string MiliastraTools { get; init; } = "";
-    public int DisplayWidth { get; init; } = 1600;
+    public int DisplayWidth { get; init; } = 1920;
+    public int GameWidth { get; init; }
     public bool AutoConnectOnStart { get; init; }
     public bool Audio { get; init; }
     public bool AudioMonitor { get; init; }
@@ -140,7 +145,7 @@ internal sealed record Settings
 
     internal void Validate()
     {
-        if (DisplayWidth is not (1280 or 1600 or 1920 or 2560) || SampleSeconds is < 2 or > 30 ||
+        if (!GameDisplay.Widths.Contains(GameWidth) || DisplayWidth is not (1280 or 1600 or 1920 or 2560 or 3200 or 3840) || SampleSeconds is < 2 or > 30 ||
             PressurePercent is < 25 or > 95 || OcrWidth is < 640 or > 2560 ||
             string.IsNullOrWhiteSpace(Projects) || Game is null || Browser is null || OcrLanguage is null || MiliastraTools is null ||
             BrowserProxy is null || Wireshark is null || CaptureInterface is null || CaptureFilter is null || Apps is null ||

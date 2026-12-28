@@ -4,6 +4,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputRoot = '',
+    [string]$BuildRoot = '',
     [string]$Configuration = 'Release',
     [switch]$AllowPrebuiltNative
 )
@@ -29,10 +30,12 @@ $packageName = "CageUGC-$version-win-x64"
 $ocrSdk = Initialize-CageOcrSdk
 Write-Host "Using Windows SDK metadata version for OCR helper: $ocrSdk"
 
-$stagingParent = Join-Path $repoRoot 'artifacts\staging'
+$zipPath = Join-Path $OutputRoot ($packageName + '.zip')
+$shaPath = $zipPath + '.sha256'
+if ((Test-Path -LiteralPath $zipPath) -or (Test-Path -LiteralPath $shaPath)) {throw 'Choose a fresh release directory.'}
+$stagingParent = Join-Path (Join-Path $repoRoot 'artifacts\staging') ([guid]::NewGuid().ToString('N'))
 $stageDir = Join-Path $stagingParent $packageName
-if (Test-Path -LiteralPath $stageDir) { Remove-Item -LiteralPath $stageDir -Recurse -Force }
-New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
+New-Item -ItemType Directory -Path $stageDir | Out-Null
 
 $publishArgs = @(
     'publish', $csproj,
@@ -42,6 +45,12 @@ $publishArgs = @(
     '-o', $stageDir,
     "-p:CageOcrSdkVersion=$ocrSdk"
 )
+$objNative = Join-Path $repoRoot 'src\CageUGC\obj\QxWindowCapture.dll'
+if ($BuildRoot) {
+    $BuildRoot = [IO.Path]::GetFullPath($BuildRoot)
+    $objNative = Join-Path $BuildRoot 'native\QxWindowCapture.dll'
+    $publishArgs += @('--artifacts-path', $BuildRoot, "-p:CageQxOutput=$objNative")
+}
 if ($AllowPrebuiltNative) { $publishArgs += '-p:CageQxUsePrebuilt=true' }
 Write-Host ('Running: dotnet ' + ($publishArgs -join ' '))
 & dotnet @publishArgs
@@ -54,16 +63,26 @@ foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
 }
 
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-$desktopGuide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-0.8.0.md'))
-$quickLinks = "# CageUGC $version Windows x64`n`n[Code workspace](CODE-1.1.0.md) | [MCP input and focused preview](INPUT-1.1.0.md) | [MCP audio](AUDIO-0.8.1.md)`n`n"
-[IO.File]::WriteAllText((Join-Path $stageDir 'README.md'), $quickLinks + $desktopGuide, [Text.UTF8Encoding]::new($false))
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.2.0.md')).Replace('](../','](')
+[IO.File]::WriteAllText((Join-Path $stageDir 'README.md'),$guide,[Text.UTF8Encoding]::new($false))
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $stageDir
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $stageDir
+$protocol = [IO.File]::ReadAllText((Join-Path $repoRoot 'PROTOCOL.md')).Replace('](docs/','](')
+[IO.File]::WriteAllText((Join-Path $stageDir 'PROTOCOL.md'),$protocol,[Text.UTF8Encoding]::new($false))
+Copy-Item (Join-Path $repoRoot 'docs\CONTROL-1.2.0.md') -Destination $stageDir
 Copy-Item (Join-Path $repoRoot 'docs\INPUT-1.1.0.md') -Destination $stageDir
 Copy-Item (Join-Path $repoRoot 'docs\CODE-1.1.0.md') -Destination $stageDir
 # Preserve the upstream archive intact. Only the opt-in code workspace extracts it.
 $archiveName = 't3-0.1.18-win32-x64.zip'
 $t3Hash = 'BEB0551CC980EA54C04901D3F4266510EFA307D27B03FD7F8048A7A41784D26E'
 $componentDir = Join-Path $stageDir 'components'
-New-Item -ItemType Directory -Path $componentDir | Out-Null
+New-Item -ItemType Directory -Path $componentDir -Force | Out-Null
+& (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'mw_splat') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD)
+$examples = Join-Path $stageDir 'examples'
+New-Item -ItemType Directory -Path $examples -Force | Out-Null
+foreach ($tool in @('cage-client.cjs','cage_client.py','canvas-helper.cjs','canvas-stdio.json','canvas-rest.json','canvas-mcp-http.json')) {
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot "extensions\$tool") -Destination $examples -Force
+}
 $archive = Join-Path $componentDir $archiveName
 $cache = if ($env:CAGE_T3_ARCHIVE) { $env:CAGE_T3_ARCHIVE } else { Join-Path $repoRoot "artifacts\t3-110\$archiveName" }
 if (Test-Path -LiteralPath $cache) {
@@ -81,6 +100,16 @@ Copy-Item (Join-Path $repoRoot 'licenses') -Destination (Join-Path $stageDir 'li
 Copy-Item (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
 Copy-Item (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stageDir 'THIRD-PARTY-NOTICES.md') -Force
 
+# Verify the original Apache-2.0 model files before packaging them.
+$models = @{
+    det = '4D97C44A20D30A81AAD087D6A396B08F786C4635742AFC391F6621F5C6AE78AE'
+    rec = '5825FC7EBF84AE7A412BE049820B4D86D77620F204A041697B0494669B1742C5'
+}
+foreach ($key in $models.Keys) {
+    $model = Join-Path $stageDir ("OcrModels/ch_PP-OCRv5_" + $key + "_mobile.onnx")
+    if ((Get-FileHash -LiteralPath $model).Hash -ne $models[$key]) { throw "Model hash mismatch: $key" }
+}
+
 # Privacy / hygiene gates on staged tree before archiving
 $forbiddenDirs = @(Get-ChildItem -LiteralPath $stageDir -Directory -Recurse -Force | Where-Object { $_.Name -ieq 'Data' })
 if ($forbiddenDirs.Count -gt 0) { throw "Refusing to package runtime Data directories: $($forbiddenDirs.FullName -join ', ')" }
@@ -90,9 +119,14 @@ $forbiddenFiles = @(Get-ChildItem -LiteralPath $stageDir -File -Recurse -Force |
 if ($forbiddenFiles.Count -gt 0) { throw "Refusing to package local settings or capture files: $($forbiddenFiles.FullName -join ', ')" }
 
 $required = @(
-    'CageUGC.exe', 'CageUGC.Ocr.exe', 'QxWindowCapture.dll', 'Workflows.json',
-    'README.md', 'INPUT-1.1.0.md', 'AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
+    'examples\canvas-helper.cjs','examples\cage-client.cjs','examples\cage_client.py','API-1.2.0.md','MCP-TOOLS.md',
+    'Microsoft.AspNetCore.Server.Kestrel.Core.dll','components\mw_splat\learn.exe','components\mw_splat\mw_splat.exe',
+    'components\mw_splat\source.zip','components\mw_splat\third-party.zip','components\mw_splat\MPL-2.0.txt','components\mw_splat\component.json',
+    'CageUGC.exe', 'CageUGC.Ocr.exe', 'CageUGC.Voice.exe', 'QxWindowCapture.dll', 'Workflows.json',
+    'README.md', 'CONTROL-1.2.0.md', 'INPUT-1.1.0.md', 'AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
     'CODE-1.1.0.md', 'components\t3-0.1.18-win32-x64.zip', 'licenses\T3-Code-MIT.txt',
+    'onnxruntime.dll', 'Microsoft.ML.OnnxRuntime.dll', 'licenses\ONNXRuntime-MIT.txt',
+    'licenses\RapidOCR-Apache-2.0.txt', 'licenses\RapidOCR-MODEL-LICENSES.md',
     'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll',
     'CageUGC-Start.cmd', 'CageUGC-Workspace.cmd',
     'tools\basic-ops.cjs', 'tools\mcp-client.cjs',
@@ -109,7 +143,6 @@ if (-not $productVersion.StartsWith($version, [StringComparison]::Ordinal)) {
 }
 
 if (-not $AllowPrebuiltNative) {
-    $objNative = Join-Path $repoRoot 'src\CageUGC\obj\QxWindowCapture.dll'
     $pkgNative = Join-Path $stageDir 'QxWindowCapture.dll'
     if (-not (Test-Path -LiteralPath $objNative)) { throw "Native build output missing: $objNative" }
     if ((Get-FileHash $objNative -Algorithm SHA256).Hash -ne (Get-FileHash $pkgNative -Algorithm SHA256).Hash) {
@@ -123,13 +156,7 @@ $psExe = if ($pwshCmd) { $pwshCmd.Source } else { 'powershell.exe' }
 & $psExe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'Test-PublicTree.ps1') -RepoRoot $repoRoot -TargetPath $stageDir
 if ($LASTEXITCODE -ne 0) { throw 'Public tree hygiene check failed on staged release directory' }
 
-$zipPath = Join-Path $OutputRoot ($packageName + '.zip')
-$shaPath = $zipPath + '.sha256'
-if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
-if (Test-Path -LiteralPath $shaPath) { Remove-Item -LiteralPath $shaPath -Force }
-
-Compress-Archive -LiteralPath $stageDir -DestinationPath $zipPath -CompressionLevel Optimal
-
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stageDir,$zipPath,[IO.Compression.CompressionLevel]::Optimal,$true)
 $zip = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
 try {
     $entries = @($zip.Entries)
@@ -155,8 +182,7 @@ $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvar
 $shaContent = "$hash  $packageName.zip`n"
 [IO.File]::WriteAllText($shaPath, $shaContent, [Text.UTF8Encoding]::new($false))
 
-# Clean staging directory after verified archive is produced; OutputRoot retains zip and sha256.
-Remove-Item -LiteralPath $stageDir -Recurse -Force -ErrorAction SilentlyContinue
+Write-Host "Verified staged payload: $stageDir"
 
 $summary = [ordered]@{
     version = $version

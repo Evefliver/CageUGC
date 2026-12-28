@@ -22,6 +22,8 @@ internal sealed class CodeDesk : IDisposable
     private readonly string home = Path.Combine(Store.Root, "CodeDesk");
     private readonly CancellationTokenSource lifetime = new();
     private Process? server;
+    internal static bool Available=>File.Exists(Path.Combine(Store.Root,"CodeDesk",Folder,"t3.exe"))||
+        File.Exists(Environment.GetEnvironmentVariable("CAGE_T3_ARCHIVE")??Path.Combine(AppContext.BaseDirectory,"components",Folder+".zip"));
     private string Runtime => Path.Combine(home, Folder, "t3.exe");
     private string StateFile => Path.Combine(home, "workspace.json");
     internal string Profile => Path.Combine(home, "WebView");

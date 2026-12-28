@@ -38,7 +38,8 @@ internal static class DeskProtocol
     }
 }
 
-internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<ToolResult>> call, bool viewer = false) : IDisposable
+internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<ToolResult>> call, bool viewer = false,
+    Func<CageActor,JsonElement,CancellationToken,Task<ToolResult>>? setup=null) : IDisposable
 {
     private const int Slots = 8;
     private readonly CancellationTokenSource stop = new();
@@ -63,7 +64,12 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
 
     internal static int ExecutionSeconds(JsonElement call) => McpCatalog.ResolveAlias(Mcp.Str(call, "name")) switch
     {
-        "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open" or "cage_script" => 120,
+        SetupCoach.Ai or SetupCoach.Extensions=>120,
+        SetupCoach.Team or SetupCoach.Doctor=>32,
+        ExtensionHub.Name or Checkpoint.Name or "cage_operate" or "cage_qx" or "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open" or "cage_script" => 120,
+        SimulatorTool.Name when Mcp.Str(Mcp.Arguments(call),"action")=="fit" => 460,
+        SimulatorTool.Name => 65,
+        "cage_browser"=>32,
         "cage_page_wait" => 65,
         "cage_desktop_watch" => 24,
         "cage_connection" when Mcp.Str(Mcp.Arguments(call), "action") == "prepare" => 50,
@@ -86,16 +92,21 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
                 using var execution = CancellationTokenSource.CreateLinkedTokenSource(disconnected.Token);
                 var monitor = WatchClient(pipe, disconnected);
                 execution.CancelAfter(TimeSpan.FromSeconds(ExecutionSeconds(request.Call)));
-                ToolResult result;
+                ToolResult? result=null;
+                var timing = new OperationTiming { ActorInstance = request.Actor?.Instance,
+                    ArchiveOwner = request.Actor == null ? null : request.Actor.Role+"/"+request.Actor.Id+"/"+ActivityTrace.Model(request.Actor.ModelLabel) };
+                OperationTiming.Current.Value = timing;
                 try
                 {
                     if (request.Version != DeskProtocol.Version || !Guid.TryParseExact(request.Id, "N", out _) ||
                         request.Actor is null || request.Call.ValueKind != JsonValueKind.Object)
                         throw new CageException("CG810", "协作协议版本、请求编号或请求体无效。");
                     int callerPid = 0;
-                    if (Mcp.Str(request.Call,"name") == "cage_audio_start" &&
+                    if ((Mcp.Str(request.Call, "name") is "cage_audio_start" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool ||
+                        Mcp.Str(Mcp.Arguments(request.Call), "feedId") != null ||
+                        Mcp.Str(Mcp.Arguments(request.Call), "liveId") != null) &&
                         (!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out callerPid) || callerPid<=0))
-                        throw new CageException("CG362","无法核实音频客户端。");
+                        throw new CageException("CG362","无法核实客户端。");
                     result = await Dispatch(request, callerPid, execution.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!disconnected.IsCancellationRequested)
@@ -104,12 +115,15 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
                 { result = ToolResult.Error(error); }
                 finally
                 {
+                    ActivityTrace.End(timing,result);
+                    OperationTiming.Current.Value = null;
                     await disconnected.CancelAsync().ConfigureAwait(false);
                     await monitor.ConfigureAwait(false);
                 }
                 // The request reader's deadline can have elapsed during execution.
                 using var reply = CancellationTokenSource.CreateLinkedTokenSource(token);
                 reply.CancelAfter(TimeSpan.FromSeconds(4));
+                result = result with { Timing = timing.Finish() };
                 await DeskProtocol.Write(pipe, new DeskResponse(DeskProtocol.Version, request.Id, result),
                     DeskProtocol.ResponseLimit, reply.Token).ConfigureAwait(false);
             }
@@ -151,9 +165,14 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         // Internal preview signal from the clone workbench: handled directly by the console viewer
         // without team/operator authorization, like the viewer's own connection controls.
         if (viewer && name == "cage_preview") return await call(request.Call, token).ConfigureAwait(false);
+        if(SetupCoach.Handles(name))
+        {
+            if(!viewer||setup==null)throw SetupCoach.Bad("本工具需要主工作台。");
+            return await SetupEndpoint.Dispatch(request.Actor,request.Call,setup,token).ConfigureAwait(false);
+        }
         TeamOptions options = TeamOptions.Load();
         if (request.Actor.Role == "operator" && name is not ("cage_shared" or "cage_status" or "cage_team" or
-                "cage_window_layout" or "cage_window_switch" or "cage_windows"))
+                "cage_window_layout" or "cage_window_switch" or "cage_windows" or SimulatorTool.Name or Checkpoint.Name or ExtensionHub.Name))
             throw new CageException("CG803", "此本地窗口身份没有该工具的权限。");
         if (request.Actor.Role == "operator" && name == "cage_team" && Mcp.Str(args, "action") is not (null or "status"))
             throw new CageException("CG803", "此本地窗口身份只可查询协作状态。");
@@ -165,36 +184,80 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         }
 
         bool audio = CloneAudio.IsTool(name);
-        bool observing = audio || name == "cage_desktop_watch";
-        bool desktop = audio || InputGesture.ToolAction(name) != null || name is "cage_desktop_watch" or "cage_desktop_action" or "cage_ui" or "cage_windows" or "cage_window_view" or "cage_window_capture" or "cage_screenshot" or "cage_ocr" or "cage_input" or
+        bool observing = audio || name==Checkpoint.Name && !Checkpoint.Executes(args) || name==SimulatorTool.Name && !SimulatorTool.Mutates(args) || name is "cage_desktop_watch" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool;
+        bool desktop = !viewer && name==ExtensionHub.Name || observing || name is Checkpoint.Name or SimulatorTool.Name or "cage_browser" or "cage_qx" || InputGesture.ToolAction(name) != null || name is "cage_operate" or "cage_desktop_watch" or "cage_desktop_action" or "cage_ui" or "cage_windows" or "cage_window_view" or "cage_window_capture" or "cage_screenshot" or "cage_ocr" or "cage_input" or
             "cage_launch" or "cage_window_layout" or "cage_window_switch" or "cage_capture_start" or "cage_capture_open" or "cage_input_mode" or
             "cage_anchor_save" or "cage_anchor_list" or "cage_anchor_delete" or "cage_page_state" or "cage_page_wait" or
             "cage_flow_run" or "cage_workflow_list" or "cage_workflow_run" or "cage_genshin_state" or "cage_genshin_open" or
             "cage_miliastra_state" or "cage_miliastra_open" ||
             name == "cage_script" && Mcp.Str(args, "action") == "run" && ResearchScripts.Find(Mcp.Str(args, "name")) is null ||
             name == "cage_history" && Mcp.Str(args, "action") is "undo" or "redo";
-        bool administrative = name is "cage_settings_set" or "cage_repair_settings" ||
+        bool administrative = viewer && name==ExtensionHub.Name && Mcp.Str(args,"action")=="call" && request.Actor.Role!="operator" || name is "cage_settings_set" or "cage_repair_settings" ||
             name == "cage_connection" && Mcp.Str(args, "action") != "status";
         if (desktop && viewer) throw new CageException("CG103", "此工具只在分身工作台运行。");
 
         bool manualObservation = request.Actor.Role == "operator" && name == "cage_windows";
-        using var guard = desktop && !observing && !manualObservation ? DesktopProtection.Acquire(Sessions.Current, request.Actor.Role != "operator") : null;
+        // A stop signal must reach the UI thread even while a hold owns the
+        // desktop. Team authorization below remains mandatory for both values.
+        bool localRun=request.Actor.Role=="operator" && (name==Checkpoint.Name&&Checkpoint.Executes(args) ||
+            name==SimulatorTool.Name&&SimulatorTool.Mutates(args));
+        bool revoking = Mcp.RevokesInput(name, args);
+        using var guard = desktop && !observing && !manualObservation && !revoking ? DesktopProtection.Acquire(Sessions.Current, request.Actor.Role != "operator") : null;
         team.Authorize(options, request.Actor, desktop, administrative);
+        if(localRun)team.CheckManual(options,request.Actor);
+        if(!viewer)ActivityTrace.Begin(request.Actor,name,args);
         bool previewWorthy = !viewer && request.Actor.Role != "operator" && AutomationJournal.PreviewWorthy(name, args);
         await using var preview = previewWorthy ? await PreviewSignal.EnterAsync(token).ConfigureAwait(false) : null;
         Action? previous = DesktopProtection.Recheck.Value;
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(token);
-        bool automated = desktop && !manualObservation && request.Actor.Role != "operator";
+        bool automated = desktop && !manualObservation && !revoking && (request.Actor.Role != "operator" || localRun && name==Checkpoint.Name);
+        int inputEpoch = DesktopTools.InputEpoch;
         Task? pauseWatch = automated && !observing ? DesktopProtection.WatchPause(operation) : null;
         if (automated)
             DesktopProtection.Recheck.Value = () =>
             {
                 operation.Token.ThrowIfCancellationRequested();
+                if (!observing && inputEpoch != DesktopTools.InputEpoch)
+                    throw new CageException("CG309", "输入授权已撤回，请重新核对窗口。");
                 if (!observing && DesktopProtection.Paused) throw new CageException("CG310", "分身操作已暂停。");
-                team.Authorize(TeamOptions.Load(), request.Actor, desktop: true, administrative);
+                if(localRun)team.CheckManual(TeamOptions.Load(),request.Actor);
+                else team.Authorize(TeamOptions.Load(), request.Actor, desktop: true, administrative);
             };
         try
         {
+            if(name==ExtensionHub.Name)
+            {
+                if(viewer)return await ExtensionHub.Dispatch(args,operation.Token).ConfigureAwait(false);
+                // A coordinated worker first acquires the ordinary desktop lease
+                // above. Only forward the approved request, never a user token.
+                if(request.Actor.Role!="worker"||Mcp.Str(args,"action")!="call")
+                    throw new CageException("CG803","请从主工作台查看外部扩展。");
+                DesktopProtection.Recheck.Value?.Invoke();
+                return await SessionPipe.Request(checked((int)Sessions.Console),request.Call,true,options.LocalOperator(),operation.Token).ConfigureAwait(false);
+            }
+            if(name==Checkpoint.Name && request.Actor.Role=="operator")
+            {
+                if(Mcp.Str(args,"action")=="match")
+                {
+                    var scene=await Anchors.PageState(Mcp.Str(args,"window"),operation.Token).ConfigureAwait(false);
+                    var hit=scene.Pages.FirstOrDefault(h=>h.Name==Mcp.Str(args,"anchor"));
+                    return ToolResult.From(new{visible=hit!=null,score=hit?.Score,matched=hit?.Matched});
+                }
+                if(Mcp.Str(args,"action")=="frame")return await Checkpoint.Frame(args,operation.Token).ConfigureAwait(false);
+                return await Checkpoint.Call(args,Store.Load().Settings,DesktopTools.LiveInputAllowed?.Invoke()==true,operation.Token,true).ConfigureAwait(false);
+            }
+            if(name==SimulatorTool.Name && request.Actor.Role=="operator")
+                return await SimulatorTool.Run(args,true,operation.Token,manual:true).ConfigureAwait(false);
+            if (name is LiveFeed.ReadTool or LiveFeed.StopTool)
+                return await LiveFeed.Control(name, args, request.Actor.Instance, callerPid, operation.Token).ConfigureAwait(false);
+            if (name == LiveDrive.ChangeTool)
+                return await LiveFeed.Change(args, request.Actor.Instance, callerPid, operation.Token).ConfigureAwait(false);
+            using var drive = name == "cage_operate"
+                ? LiveDrive.Open(Mcp.Str(args, "liveId"), request.Actor.Instance, callerPid, args) : null;
+            LiveDrive.Current.Value = drive;
+            if (name == "cage_operate" && Mcp.Str(args, "feedId") is { } feed)
+                return await LiveFeed.Execute(feed, request.Actor.Instance, callerPid, args,
+                    token => call(request.Call, token), operation.Token).ConfigureAwait(false);
             if (audio)
                 return await CloneAudio.Run(name,args,request.Actor.Instance,callerPid,operation.Token).ConfigureAwait(false);
             return name switch
@@ -213,6 +276,7 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         }
         finally
         {
+            LiveDrive.Current.Value = null;
             DesktopProtection.Recheck.Value = previous;
             if (pauseWatch is not null)
             {

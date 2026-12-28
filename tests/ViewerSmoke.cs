@@ -62,7 +62,7 @@ internal static class ViewerSmoke
                             throw new Exception("The in-app Task Manager did not list session processes.");
                         Capture(manager, "task-manager");
                         manager.Close();
-                        Console.WriteLine("9/9 pages opened, laid out and closed.");
+                        Console.WriteLine("Workspace, maintenance, collaboration and settings views returned correctly.");
                         Ui.ApplyTheme(AppearanceMode.Dark);
                         window.UpdateLayout();
                         await Task.Delay(120);
@@ -106,8 +106,26 @@ internal static class ViewerSmoke
 
     private static async Task CaptureTool(Window owner, string label, string filename, string? tab = null)
     {
-        var button = FindButton(owner, label) ?? throw new Exception($"No navigation item {label}");
-        button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        async Task Navigate(string name)
+        {
+            var button = FindButton(owner, name) ?? throw new Exception($"No navigation item {name}");
+            if (!button.IsVisible) throw new Exception("Not visible: " + name);
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await owner.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
+            owner.UpdateLayout();
+        }
+        if (label=="文件传输")
+        {
+            await Navigate(label);
+            if (owner.FindName("FilesHost") is not FrameworkElement { IsVisible:true }) throw new Exception("No transfer view");
+            Capture(owner,filename);
+            await Navigate("分身桌面");
+            return;
+        }
+        if (label is "诊断与修复" or "运行库" or "活动日志" or "网络与抓包") await Navigate("诊断与维护");
+        if (label=="共享工作区") { label="多 AI 协作";tab="共享工作区"; }
+        if (label=="使用声明") { label="设置";tab="关于软件"; }
+        if (label!="诊断与修复") await Navigate(label);
         await owner.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ApplicationIdle);
         owner.UpdateLayout();
         var page = owner.FindName("PageHost") as FrameworkElement;
@@ -120,7 +138,7 @@ internal static class ViewerSmoke
             var tabs = FindTabs(page);
             var selected = tabs.SelectMany(t => t.Items.OfType<TabItem>()).FirstOrDefault(t => Equals(t.Header, tab))
                 ?? throw new Exception("No tab " + tab);
-            tabs[0].SelectedItem = selected;
+            tabs.Single(t => t.Items.Contains(selected)).SelectedItem = selected;
             owner.UpdateLayout();
         }
         Capture(owner, filename);

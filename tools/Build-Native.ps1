@@ -26,7 +26,7 @@ if (-not $Output) {
     $outFile = [IO.Path]::GetFullPath((Join-Path (Get-Location).Path $Output))
 }
 $outDir = Split-Path -Parent $outFile
-$objDir = Join-Path $projectDir ("obj\native\" + $Configuration)
+$objDir = Join-Path $outDir ("native\" + $Configuration)
 New-Item -ItemType Directory -Force -Path $objDir, $outDir | Out-Null
 
 $vcvars = Get-CageVcVarsPath
@@ -79,6 +79,7 @@ $p.WaitForExit()
 if ($p.ExitCode -ne 0) { throw "MSVC native build failed with exit code $($p.ExitCode)" }
 if (-not (Test-Path -LiteralPath $outFile)) { throw "MSVC reported success but output is missing: $outFile" }
 $exportsText = Get-Content -LiteralPath $exportsFile -Raw
+if ($exportsText -notmatch '\bCaptureLiveWindow\b' -or $exportsText -notmatch '\bCloseLiveWindow\b') { throw 'The native live capture entry points are missing.' }
 if ($exportsText -notmatch '\bCaptureEditorWindow\b') {
     throw "Expected export CaptureEditorWindow not found in $outFile"
 }

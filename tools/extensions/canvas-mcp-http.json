@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "id": "canvas-mcp-http",
+  "title": "画布助手 · MCP",
+  "transport": "mcp-http",
+  "url": "http://127.0.0.1:46282/mcp"
+}

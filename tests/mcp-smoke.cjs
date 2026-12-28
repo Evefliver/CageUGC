@@ -44,7 +44,7 @@ function request(method, params) {
   checks.push("stdio handshake");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listing = (await request("tools/list", {})).result.tools;
-  assert.match(handshake.result.serverInfo.version, /^1\.1\.0\+/);
+  assert.match(handshake.result.serverInfo.version, /^1\.2\.0\+/);
   assert.equal(new Set(listing.map(tool => tool.name)).size, listing.length);
   for (const name of ["cage_connection", "cage_input", "cage_ui", "cage_transfer", "cage_network", "cage_capture_start", "cage_capture_analyze",
     "cage_screenshot", "cage_ocr", "cage_ugc_inspect", "cage_runtimes", "cage_repair_settings"])
@@ -84,9 +84,40 @@ function request(method, params) {
   assert.equal(keyboard.maxChord,12);
   for (const key of ["NumPadEnter","RAlt","RShift","LWin","PrintScreen","Pause","ScrollLock","Slash","F24","NumPad9"])
     assert(keyboard.keys.some(k=>k.name===key), key);
-  checks.push("offline keyboard inventory, aliases and 1.1.0 handshake");
+  checks.push("offline keyboard inventory, aliases and 1.2.0 handshake");
   assert.equal((await get("cage_tool_catalog")).count, listing.length);
   assert.ok((await get("cage_workflow_list")).workflows.some(flow => flow.name === "genshin.editor" && flow.stateDriven));
+  const operate = listing.find(t => t.name === "cage_operate");
+  assert.equal(operate.inputSchema.properties.steps.maxItems, 16);
+  assert.ok(operate.inputSchema.properties.steps.items.properties.whenPage);
+  assert.equal(listing.find(t => t.name === "cage_window_capture").annotations.readOnlyHint, false);
+  assert.ok(listing.find(t => t.name === "cage_desktop_action").inputSchema.properties.returnFrame);
+  const plan = await get("cage_operate", {dryRun: true, steps: [
+    {action: "click", target: "确认", untilPage: "menu"},
+    {action: "keyhold", value: "W+D", releaseOnPage: "done"}
+  ]});
+  assert.deepEqual(plan.actions, ["click", "keyhold"]);
+  assert.equal(plan.dryRun, true);
+  const live = listing.find(t => t.name === "cage_live");
+  assert.deepEqual(live.inputSchema.properties.action.enum, ["start","next","status","stop","update","addKeys","releaseKeys","steer","extend","replace"]);
+  assert.equal((await get("cage_live", {action:"status"})).running, false);
+  const play = await get("cage_operate", {profile: "playtest", dryRun: true, steps: [
+    {action:"key",value:"Q"}, {action:"look",dx:25}, {action:"combo",dx:10,value:"W",tap:"Space"}
+  ]});
+  assert.deepEqual(play.actions, ["keyhold","look","combo"]);
+  checks.push("live control idle status, camera movement and game key holds");
+  const qx = listing.find(t=>t.name==="cage_qx").inputSchema.properties;
+  assert(qx.action.enum.includes("scenario") && qx.action.enum.includes("graph") && qx.allowTrialUpload);
+  const signal = await get("cage_operate",{dryRun:true,steps:[
+    {action:"combo",value:"W",durationMs:1200,stopWhen:[{kind:"stuck"},{kind:"anchor",name:"test",id:"arrival"}]},
+    {action:"key",whenSignal:"arrival",value:"F"}
+  ]});
+  assert.deepEqual(signal.actions,["combo","key"]);
+  checks.push("Miliastra graph and test scenarios, local signal gates");
+  const report = await get("cage_timings", {tool: "cage_key_list"});
+  assert.equal(report.count, 1);
+  assert.ok(report.recent[0].totalMs >= 0 && report.p95Ms >= report.p50Ms);
+  checks.push("guarded batches, incremental frames and local timing report");
   checks.push("offline MCP discovery includes state-driven navigation");
   assert.equal((await request("tools/call", { name: "not_defined" })).error.code, -32602);
   checks.push("unknown tool validation");

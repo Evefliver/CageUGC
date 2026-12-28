@@ -5,6 +5,79 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if(args is ["--announcement-check",var outFolder])
+{
+    await AnnouncementTests.Run(Path.GetFullPath(outFolder));
+    return;
+}
+if(args is ["--update-faults",var faultRoot])
+{
+    await UpdateChecks.Faults(Path.GetFullPath(faultRoot));
+    return;
+}
+if(args is ["--package-cycle",var cycleRoot,var oldZip,var newZip])
+{
+    await UpdateChecks.Package(Path.GetFullPath(cycleRoot),Path.GetFullPath(oldZip),Path.GetFullPath(newZip));
+    return;
+}
+if(args is ["--setup-check",var setupRepo,var setupOut])
+{
+    await SetupTests.Run(Path.GetFullPath(setupRepo),Path.GetFullPath(setupOut));
+    return;
+}
+if(args is ["--workspace-live",var attachedSession,var workerProcess,var screenshots])
+{
+    await WorkspaceLiveTests.Run(int.Parse(attachedSession),int.Parse(workerProcess),Path.GetFullPath(screenshots));
+    return;
+}
+if(args is ["--api-live",var liveSession,var livePid,var fixtureFile,var dest])
+{
+    await ApiLiveTests.Run(int.Parse(liveSession),int.Parse(livePid),Path.GetFullPath(fixtureFile),Path.GetFullPath(dest));
+    return;
+}
+if(args is ["--lab-view",var projectRoot,var viewRoot])
+{
+    await LabUiTests.Run(Path.GetFullPath(projectRoot),Path.GetFullPath(viewRoot));
+    return;
+}
+if(args is ["--bridge-check",var repoDir])
+{
+    await ExtensionTests.Run(Path.GetFullPath(repoDir));
+    return;
+}
+if (args is ["--fit-art" or "--fit-quick" or "--fit-text", var pathArt,var batchArt,var bleedArt])
+{
+    await SimulatorTests.Fit(pathArt,int.Parse(batchArt),double.Parse(bleedArt,System.Globalization.CultureInfo.InvariantCulture),args[0]=="--fit-art",args[0]=="--fit-text");
+    return;
+}
+
+if (args is ["--sim-package", var mode])
+{
+    using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(5));
+    string note = mode switch
+    {
+        "check" => (await SimulatorPackages.Check(limit.Token)).Label,
+        "rollback" => SimulatorPackages.Rollback().Active!.Label,
+        "install" or "repair" or "auto" => await SimulatorPackages.Update(mode=="auto",limit.Token,
+            new Progress<UpdateStep>(s=>Console.Error.WriteLine(s.Label)),mode=="repair"),
+        _=>throw new ArgumentException("check/install/repair/auto/rollback")
+    };
+    Console.WriteLine(JsonSerializer.Serialize(new{mode,note,info=SimulatorPackages.Read()}, Store.Json));
+    return;
+}
+
+if (args is ["--replay-qx", var replayRoot, .. var options])
+{
+    await GameReplay.Run(Path.GetFullPath(replayRoot), options);
+    return;
+}
+
+if (args is ["--control-fixture"])
+{
+    await ControlFixture.Run();
+    return;
+}
+
 if (args is ["--focus-preview"])
 {
     await PreviewTests.Run();
@@ -23,6 +96,13 @@ if (args is ["--viewer", var nodeScript])
     return;
 }
 
+if (args is ["--game-location"])
+{
+    var found=Workspace.Game(new Settings());
+    Console.WriteLine(JsonSerializer.Serialize(new{detected=File.Exists(found),file=Path.GetFileName(found),
+        library=found?.Contains("TapTap",StringComparison.OrdinalIgnoreCase)==true?"TapTap":"registered"}));
+    return;
+}
 if (args is ["--game-evidence", var cageRoot])
 {
     await AutomationEvidence.Run(cageRoot);
@@ -83,9 +163,13 @@ Check(AutomationJournal.PreviewWorthy("cage_input", previewArgs) &&
       !AutomationJournal.PreviewWorthy("cage_ui", JsonSerializer.SerializeToElement(new { action = "observe" }, Store.Wire)),
     "auto-minimize signal is limited to mutating operations");
 
-Check(McpCatalog.Entries.Length == 66 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 66 &&
-      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 66 canonical entries with titles/purposes");
+Check(McpCatalog.Entries.Length == 78 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 78 &&
+      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 78 canonical entries with titles/purposes");
 await GestureTests.Run(Check, Reject);
+await ControlTests.Run(Check, Reject);
+await StudioTests.Run(Check, Reject);
+SimulatorTests.Run(Check, Reject);
+await StudioFeatureTests.Run(Check, Reject);
 ReleaseUpdateTests.Run(Check);
 var sessionSnapshot = JsonSerializer.SerializeToElement(new { active=true, lease=new {worker="a"}, pending=new[]{new {worker="b"}}, actors=new[]{new {id="c"}} });
 Check(CodeDeskPage.LeaseStatus(sessionSnapshot,"a")=="持有中" && CodeDeskPage.LeaseStatus(sessionSnapshot,"b")=="排队中" &&
@@ -96,8 +180,8 @@ Check(McpCatalog.ResolveAlias("ugc_assets") == "cage_ugc_assets" && McpCatalog.R
 var toolCatalogResult = await Mcp.Call(JsonSerializer.SerializeToElement(new { name = "cage_tool_catalog", arguments = new { } }, Store.Wire),
     new Settings(), false, null, CancellationToken.None);
 Check(toolCatalogResult.Text.Contains("cage_genshin_open") && toolCatalogResult.Text.Contains("cage_miliastra_open") &&
-      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":66"),
-    "cage_tool_catalog exposes all 66 tools with usage");
+      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":78"),
+    "cage_tool_catalog exposes all 78 tools with usage");
 
 // Clone sound remains memory-only and frame offsets remain exact across chunked reads.
 Check(!new Settings().AudioMonitor && !new Settings().Audio, "audio off before local consent");
@@ -352,7 +436,16 @@ catch (OperationCanceledException) { recognizer.Kill(); }
 string recognized = (await output).Trim();
 string ocrProblem = (await error).Trim();
 if (recognizer.ExitCode == 0)
+{
     Check(recognized.Contains("Cage 2026", StringComparison.OrdinalIgnoreCase), "Windows OCR fixture");
+    string jpeg = Convert.ToBase64String(await File.ReadAllBytesAsync(image));
+    for (int i = 0; i < 2; i++)
+    {
+        var result = await OcrWorker.Read(jpeg, "en-US", stop.Token);
+        Check(result.GetProperty("text").GetString()!.Contains("Cage 2026", StringComparison.OrdinalIgnoreCase),
+            $"memory OCR fixture {i + 1}");
+    }
+}
 Console.WriteLine(JsonSerializer.Serialize(new { checks, count = checks.Count, ocrExit = recognizer.ExitCode,
     recognized, ocrProblem }, Store.Json));
 

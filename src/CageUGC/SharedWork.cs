@@ -27,6 +27,7 @@ internal static class SharedWork
 
     internal static object Run(CageActor actor, JsonElement args)
     {
+        if(DispatchBoard.Handles(Mcp.Str(args,"action")))return DispatchBoard.Run(actor,args);
         Directory.CreateDirectory(Root);
         RequirePlain(Root);
         using var held = DesktopProtection.Lock(Path.Combine(Root, ".state.lock"), "CG823", "共享工作区在进行另一项更新，请稍后重试。");

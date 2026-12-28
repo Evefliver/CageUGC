@@ -4,6 +4,8 @@
 
 ## 帧与身份
 
+1.2.0 的工作台响应可携带 timing 字段。新增 cage_operate 在桌面操作锁和租约内执行队列，整批执行时限 120 秒，dryRun 只在客户端进程检查。cage_live 在同一条 stdio 连接中执行一组后台动作，最长 30 秒。start 返回 stream，next 按 sequence 读取最新变化帧，status 查询进度，支持编辑的动作使用 update 改键或转向，stop 等待中断清理。连接结束会取消动作。cage_timings 从本连接读取最近耗时。增量图像沿用 JPEG 内容块，矩形元数据在响应的 patch 字段中。见[连续操控](docs/CONTROL-1.2.0.md)。
+
 应用 1.1.0 继续使用协议 v1。离线 `cage_key_list` 返回键名和别名。`cage_input_combo` 在一个桌面请求内协调持续按键、短按、鼠标按键与移动，沿用租约和断线清理。专注预览中 begin/end 不触发自动最小化或自动还原。见[参数和示例](docs/INPUT-1.1.0.md)。
 
 每帧以 4 字节小端无符号长度开头，后接 UTF-8 JSON。请求上限为 64 KiB，响应上限为 16 MiB。一次管道连接传输一个请求和一个回执。两端核对协议版本、请求编号及 Windows 会话。管道限定同一 Windows 用户。
@@ -35,3 +37,9 @@
 - `cage_assistant` 可执行「检查会话」「查找 UGC」「整理窗口」「打开浏览器」「打开原神」「打开文件管理」「截图」「识别文字」「查看共享工作区」等明确任务。使用「然后」组合最多三步。它调用相同的程序工具与租约保护。
 
 工作区位于 `Data/SharedWorkspace`。分身操作保护状态由 `cage_guard` 查询，启动项登记和处理结果由 `cage_startup` 查询。CG802 表示角色或凭据无效，CG803 表示缺少调度权限或调度者离线，CG804 表示需要租约，CG807 表示规则无效，CG810 表示协作帧无效。
+
+## 1.2.0 接入
+
+完整工具集 78 项，qx 45 项，core 26 项。通过 tools/list、resources/list 以及 prompts/list 获取本连接的定义、操作示例与接入引导。
+
+主工作台提供 cage_team_setup、cage_ai_sessions、cage_extension_setup 和 cage_doctor。工作成员可查询配置、预演和诊断。写入协作配置时以最新 revision 为准，应用后仅本次 stdio 连接按新角色续接。用户在本机审批敏感请求，发起连接用 ticket 查询处理结果。外部 API 客户端不开放管理权限。任务分工不会转移桌面租约。

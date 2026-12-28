@@ -48,26 +48,41 @@ public partial class MainWindow : Window
     private WindowState previewRestoreState = WindowState.Normal;
     private bool previewAutoMinimized;
     private DateTime lastPreviewEnd;
+    private readonly DispatcherTimer previewRestore = new() { Interval = TimeSpan.FromMilliseconds(600) };
     private Window? previewChoice;
     private readonly DispatcherTimer choiceTimeout = new() { Interval = TimeSpan.FromSeconds(7) };
     private DateTime previewAutomationAt;
     private DateTime settingsStamp;
     private ProcessManagerWindow? processManager;
     private Window? pageWindow;
+    private Window? fileWindow;
+    private enum HomeView { Desktop, Simulator, Files }
+    private HomeView homeView;
+    private SoftwareAbout? about;
+    internal readonly UpdateChannel AppUpdates=new("CageUGC");
+    internal readonly UpdateChannel StudioUpdates=new("模拟器");
+    private bool checkingUpdate, downloadingUpdate;
+    private string updateStatus="检查 GitHub 上的稳定版本。安装前会再次确认。";
     private bool focusedPreview;
     private ReleaseUpdate.Release? availableRelease;
     internal string? UpdatePayload { get; private set; }
     private CodeDeskPage? codePage;
+    private SimulatorPage? simulatorPage;
+    private IntegrationsPage? integrations;
+    private LabPage? lab;
+    private bool endingIntegrations;
     private bool takingControl;
 
-    public MainWindow(bool worker, bool oneClick, int? migrate = null, bool quietStartup = false)
+    public MainWindow(bool worker, bool oneClick, int? migrate = null, bool quietStartup = false,bool announce=false)
     {
         InitializeComponent();
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key != System.Windows.Input.Key.Escape) return;
+            if (AnnouncementPopup.IsOpen) { AnnouncementPopup.IsOpen=false; e.Handled=true; return; }
             if (PageHost.Visibility == Visibility.Visible) { ClosePage(); e.Handled = true; }
             else if (focusedPreview) { FocusPreview(false); e.Handled = true; }
+
         };
         WindowSizing.Attach(this);
         this.worker = worker;
@@ -77,8 +92,18 @@ public partial class MainWindow : Window
         (settings, string? problem) = Store.Load();
         settingsStamp = SettingsStamp();
         Ui.ApplyTheme(AppearanceMode.Resolve(settings, worker));
-        VersionText.Text = string.Join(".", Program.Version.Split('.').Take(4));
+        VersionText.Text = string.Join(".",Program.Version.Split('.').Take(4));
+        if (!worker) UpdateIndicators.Children.Add(new UpdateMeter(AppUpdates,compact:true));
+        UpdateIndicators.Children.Add(new UpdateMeter(StudioUpdates,compact:true));
+        WorkerCaption.Visibility = worker ? Visibility.Visible : Visibility.Collapsed;
+        AnnouncementDot.Visibility = ReleaseBulletin.Unread ? Visibility.Visible : Visibility.Collapsed;
+        StateChanged += (_,_) => RefreshCaption();
+        Loaded += (_,_) => RefreshCaption();
         VersionText.ToolTip = Program.Version;
+        VersionText.MouseLeftButtonDown+=(_,e)=>
+        {
+            if(e.ClickCount==5)ShowPageContent("AUTO-MAS",new MasPage(this).Root,null,null);
+        };
         Title = worker ? $"CageUGC 工作台 · 会话 {Sessions.Current}" : "CageUGC · 分身画面";
         if (quietStartup) { ShowActivated = false; WindowState = WindowState.Minimized; }
         timer.Interval = TimeSpan.FromMilliseconds(worker ? 1000 : 500);
@@ -90,6 +115,33 @@ public partial class MainWindow : Window
             LayoutPreview();
         };
         Loaded += OnLoaded;
+        AnnouncementPopup.Opened+=(_,_)=>
+        {
+            AnnouncementScroll.ScrollToTop();
+            AnnouncementDot.Visibility=Visibility.Collapsed;
+            if(!worker)ReleaseBulletin.MarkRead();
+        };
+        if(announce&&!worker)
+        {
+            void FirstVisible(object? sender,EventArgs args)
+            {
+                if(!IsLoaded||!IsVisible||WindowState==WindowState.Minimized||closing)return;
+                Dispatcher.BeginInvoke(()=>
+                {
+                    if(closing||!IsVisible||WindowState==WindowState.Minimized)return;
+                    ContentRendered-=FirstVisible;
+                    StateChanged-=FirstVisible;
+                    if(!AnnouncementPopup.IsOpen&&ReleaseBulletin.Unread)ShowAnnouncement();
+                },DispatcherPriority.ContextIdle);
+            }
+            ContentRendered+=FirstVisible;
+            StateChanged+=FirstVisible;
+        }
+        previewRestore.Tick += (_, _) =>
+        {
+            previewRestore.Stop();
+            if (!closing && previewAutomationDepth == 0 && !focusedPreview) RestorePreviewWindow();
+        };
         choiceTimeout.Tick += (_, _) => DismissPreviewChoice();
         StateChanged += (_, _) =>
         {
@@ -112,24 +164,58 @@ public partial class MainWindow : Window
         Notice(problem ?? (worker ? "工作台已就绪。" : "等待连接。连接前会检查当前 Windows 子会话。"));
     }
 
+    private void RefreshCaption()
+    {
+        bool full = WindowState == WindowState.Maximized;
+        CaptionMaximize.Content = full ? "\uE923" : "\uE922";
+        CaptionMaximize.ToolTip = full ? "还原" : "最大化";
+        AutomationProperties.SetName(CaptionMaximize, (string)CaptionMaximize.ToolTip);
+        ShellRoot.Margin = full ? new Thickness(SystemParameters.WindowResizeBorderThickness.Left + 3) : new Thickness();
+        AnnouncementPopup.IsOpen = false;
+    }
+
+    private void MinimizeWindow(object sender,RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
+    private void MaximizeWindow(object sender,RoutedEventArgs e)
+    {
+        if(WindowState == WindowState.Maximized) SystemCommands.RestoreWindow(this);
+        else SystemCommands.MaximizeWindow(this);
+    }
+    private void CloseWindow(object sender,RoutedEventArgs e) => Close();
+    private void OpenAnnouncement(object sender,RoutedEventArgs e)=>ShowAnnouncement();
+    private void ShowAnnouncement()
+    {
+        var notes=ReleaseBulletin.Current;
+        AnnouncementTitle.Text="CageUGC "+notes.Version+" 更新公告";
+        AnnouncementItems.Children.Clear();
+        foreach(var item in notes.Items)
+        {
+            var label=new TextBlock{Text=item.Title,FontWeight=FontWeights.SemiBold,Margin=new(0,7,0,3)};
+            label.SetResourceReference(TextBlock.ForegroundProperty,"Accent");
+            AnnouncementItems.Children.Add(label);
+            AnnouncementItems.Children.Add(new TextBlock{Text=item.Text,TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new(0,0,0,5)});
+        }
+        AnnouncementBody.MaxHeight=Math.Max(220,Math.Min(535,ActualHeight-83));
+        AnnouncementBody.Width=Math.Max(310,Math.Min(430,ActualWidth-40));
+        AnnouncementButton.IsHitTestVisible=false;
+        AnnouncementPopup.IsOpen=true;
+    }
+
+    private void HideAnnouncement(object sender,RoutedEventArgs e) => AnnouncementPopup.IsOpen=false;
+    private void AnnouncementClosed(object? sender,EventArgs e) => AnnouncementButton.IsHitTestVisible=true;
+
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (worker)
         {
-            UpdateButton.Visibility = Visibility.Collapsed;
-            FocusPreviewButton.Visibility = Visibility.Collapsed;
-            ModeTitle.Text = "分身工作台";
-            HomeLabel.Text = "工作台";
-            ModeHelp.Text = "在此启动应用与项目、授予 AI 键鼠权限；配置在主桌面完成。";
-            ViewerControls.Visibility = Visibility.Collapsed;
-            PreviewCard.Visibility = Visibility.Collapsed;
-            Workbench.Visibility = Visibility.Visible;
-            // The clone is a runtime workbench, not a second settings console. Appearance,
-            // network, runtimes, collaboration documents, settings and repair stay on the main desktop.
-            NetworkNavButton.Visibility = RuntimesNavButton.Visibility = CollaborationNavButton.Visibility =
-                SharedNavButton.Visibility = SettingsNavButton.Visibility = DiagnoseNavButton.Visibility =
-                    Visibility.Collapsed;
-            NavSeparator.Visibility = Visibility.Collapsed;
+            DesktopViewButton.Content = "应用与项目";
+            AutomationProperties.SetName(DesktopViewButton, "应用与项目");
+            HomeNavButton.ToolTip = "应用与项目、2D 模拟器、文件传输";
+            MaintenanceLabel.Text = "活动日志";
+            AutomationProperties.SetName(MaintenanceNavButton, "活动日志");
+            MaintenanceNavButton.ToolTip = "查看分身活动日志";
+            SettingsNavButton.ToolTip = "关于软件和使用说明。设置由主桌面管理。";
+            LabNavButton.Visibility = ExtensionsNavButton.Visibility = CollaborationNavButton.Visibility = Visibility.Collapsed;
+            SelectView(HomeView.Desktop);
             ManageProjectsButton.Visibility = Visibility.Collapsed;
             WorkerNotice.Visibility = Visibility.Visible;
             RailStateText.Text = $"分身 {Sessions.Current} · 工作台在线";
@@ -143,6 +229,8 @@ public partial class MainWindow : Window
             service = new SessionPipe(HandleMcp);
             service.Start();
             InputMethodGuard.Start(Sessions.Current, close.Token);
+            if (settings.AllowMcpInputOnStart) _ = Task.Run(()=>VisualText.PreferLocal(settings.OcrLanguage)
+                ? LocalOcr.Warm(close.Token) : OcrWorker.Warm(settings.OcrLanguage,close.Token));
             if (quietStartup) _ = Task.Run(() => StartupGuard.Watch(settings, close.Token));
             show = new(false, EventResetMode.AutoReset, SessionPipe.ShowEvent);
             showWait = ThreadPool.RegisterWaitForSingleObject(show, (_, _) => Dispatcher.BeginInvoke(() =>
@@ -155,9 +243,16 @@ public partial class MainWindow : Window
         else
         {
             McpButton.IsEnabled = true;
-            service = new SessionPipe(HandleViewerMcp, viewer: true);
+            service = new SessionPipe(HandleViewerMcp, viewer: true, setup:HandleSetup);
             service.Start();
             _ = CheckUpdate(false);
+            _ = CheckSimulatorUpdate(close.Token);
+            try
+            {
+                if(ApiPreferences.Load().AutoStart)
+                    _=(integrations??=new IntegrationsPage(this)).AutoStart();
+            }
+            catch(Exception){Store.Log("warning","CG590","未载入本机接口设置。");}
             if (migrate is int existing)
             {
                 _ = Dispatcher.BeginInvoke(() => MigrateWorkspace(existing));
@@ -177,7 +272,10 @@ public partial class MainWindow : Window
     {
         base.OnClosing(e);
         if (e.Cancel || closing) return;
-        if (loggingOff) { e.Cancel = true; return; }
+        if (loggingOff || endingIntegrations) { e.Cancel = true; return; }
+        if (!closeConfirmed && (SimulatorWindow.Running || simulatorPage?.Busy==true) &&
+            !Ui.Confirm(this,"2D 模拟器仍在运行","退出将结束当前模拟器或图元任务，请先保存编辑中的工程。","结束并退出","取消",destructive:true))
+        {e.Cancel=true;return;}
         if (!closeConfirmed && codePage?.Running == true &&
             !Ui.Confirm(this, "AI 会话服务仍在运行", "退出会停止本次启动的 AI 服务、任务和终端。请先保存工作。", "停止并退出", "取消", destructive: true))
         { e.Cancel = true; return; }
@@ -196,9 +294,20 @@ public partial class MainWindow : Window
             return;
         }
         closeConfirmed = true;
+        if(integrations!=null)
+        {
+            e.Cancel=true;
+            endingIntegrations=true;
+            _=CloseIntegrationsAsync(integrations);
+            return;
+        }
         closing = true;
         DismissPreviewChoice();
+        lab?.Dispose();
         codePage?.Dispose();
+        simulatorPage?.Dispose();
+        fileWindow?.Close();
+        SimulatorWindow.Current?.Close();
         inputAllowed = false;
         logoutReset.Stop();
         layoutSettle.Stop();
@@ -216,6 +325,15 @@ public partial class MainWindow : Window
 
     // The clone desktop owned by this viewer. Detaching the preview does not clear owned, so exiting
     // while the clone is only disconnected is protected as well.
+    private async Task CloseIntegrationsAsync(IntegrationsPage page)
+    {
+        IsEnabled=false;
+        await Task.Yield();
+        try{await page.DisposeAsync();}
+        catch(Exception){Store.Log("warning","CG590","扩展退出时连接已中断。");}
+        finally{integrations=null;endingIntegrations=false;Close();}
+    }
+
     private int? LogoutTarget()
     {
         if (worker) return null;
@@ -331,9 +449,41 @@ public partial class MainWindow : Window
     private void FocusHome(object sender, RoutedEventArgs e)
     {
         if (PageHost.Visibility == Visibility.Visible) ClosePage();
+        if (homeView != HomeView.Desktop) return;
         if (worker) Workbench.ScrollToTop();
         else if (ConnectButton.IsEnabled) ConnectButton.Focus();
         else if (OpenWorkspaceButton.IsEnabled) OpenWorkspaceButton.Focus();
+    }
+
+    private void OpenDesktop(object sender, RoutedEventArgs e) => SelectView(HomeView.Desktop);
+
+    // Hosts stay attached while hidden. Switching tabs must not tear down a
+    // preview, cancel a transfer or reconnect the RDP control.
+    private void SelectView(HomeView view)
+    {
+        homeView = view;
+        if (PageHost.Visibility == Visibility.Visible) { ClosePage(); return; }
+        bool desktop = view == HomeView.Desktop;
+        static Visibility Shown(bool yes) => yes ? Visibility.Visible : Visibility.Collapsed;
+        PreviewCard.Visibility = Shown(desktop && !worker);
+        Workbench.Visibility = Shown(desktop && worker);
+        ViewerControls.Visibility=Shown(desktop&&!worker);
+        FocusPreviewButton.Visibility=Shown(!worker&&(desktop||view==HomeView.Simulator));
+        SimulatorHost.Visibility = Shown(view == HomeView.Simulator);
+        FilesHost.Visibility = Shown(view == HomeView.Files);
+        SelectButton(DesktopViewButton, desktop);
+        SelectButton(SimulatorViewButton, view == HomeView.Simulator);
+        SelectButton(FilesViewButton, view == HomeView.Files);
+        if (desktop && !worker) QueuePreviewLayout();
+        HighlightNav(HomeNavButton);
+    }
+
+    private void SelectButton(Button button, bool selected)
+    {
+        bool home = button == DesktopViewButton || button == SimulatorViewButton || button == FilesViewButton;
+        button.Style = (Style)FindResource(home ? selected ? "ActiveWorkspace" : "WorkspaceChoice"
+            : selected ? "ActiveView" : "ViewChoice");
+        AutomationProperties.SetItemStatus(button, selected ? "已选中" : "");
     }
 
     private void MigrateExisting(object sender, RoutedEventArgs e)
@@ -498,7 +648,7 @@ public partial class MainWindow : Window
         EmptyHelp.Text = "连接本机分身后，实时桌面会显示在这里。";
         ConnectButton.IsEnabled = true;
         ConnectButton.Content = "连接本机分身";
-        ModeTitle.Text = HomeLabel.Text = "主桌面";
+        ModeTitle.Text = "分身桌面";
         MigrationButton.IsEnabled = true;
         DetachButton.IsEnabled = OpenWorkspaceButton.IsEnabled = FitWindowButton.IsEnabled =
             SwitchWindowButton.IsEnabled = ControlMode.IsEnabled = RelativeMouse.IsEnabled = false;
@@ -524,6 +674,8 @@ public partial class MainWindow : Window
                 previewAutomationDepth = 0;
             }
             int? target = worker ? Sessions.Current : TickView();
+            if(!worker&&focusedPreview&&WindowState!=WindowState.Minimized&&viewing is int session)
+                _=FocusStatus(session);
             if (worker)
             {
                 bool connected = Sessions.IsActive(Sessions.Current);
@@ -676,6 +828,37 @@ public partial class MainWindow : Window
         FocusPauseButton.Content = PauseAiLabel.Text;
     }
 
+    private bool readingFocus;
+    private async Task FocusStatus(int session)
+    {
+        if(readingFocus)return;
+        readingFocus=true;
+        string title=homeView==HomeView.Simulator?"2D 模拟器":"分身桌面";
+        try
+        {
+            using var stop=CancellationTokenSource.CreateLinkedTokenSource(close.Token);
+            stop.CancelAfter(480);
+            var result=await SessionPipe.Request(session,BuiltInAssistant.Tool(Checkpoint.Name,new{action="timeline",limit=1}),
+                actor:TeamOptions.Load().LocalOperator(),cancellation:stop.Token);
+            if(result.Succeeded&&JsonSerializer.Deserialize<ActivityTrace.Snapshot>(result.Text,Store.Wire) is { } data)
+            {
+                if(data.Paused)title+="  ·  AI 已暂停";
+                else if(data.Now.FirstOrDefault() is { } current)
+                {
+                    var point=current.X is double x&&current.Y is double y?$" ({x:0.##}, {y:0.##})":"";
+                    title=string.Join("  ·  ",new[]{current.Actor,ActivityTrace.DisplayAction(current.Action)+point,current.Held,
+                        current.Waiting==null?null:"等待 "+current.Waiting,current.Next==null?null:"下一步 "+ActivityTrace.DisplayAction(current.Next)}
+                        .Where(t=>!string.IsNullOrWhiteSpace(t)));
+                }
+            }
+        }
+        catch(Exception e) when(e is OperationCanceledException or IOException or CageException or JsonException){}
+        finally
+        {
+            readingFocus=false;
+            if(focusedPreview&&viewing==session&&!closing)ModeTitle.Text=title;
+        }
+    }
     private void ToggleFocusPreview(object sender, RoutedEventArgs e) => FocusPreview(!focusedPreview);
 
     private void FocusPreview(bool enabled)
@@ -688,9 +871,11 @@ public partial class MainWindow : Window
             RestorePreviewWindow();
         }
         else lastPreviewEnd = default;
+        ModeTitle.Text=homeView==HomeView.Simulator?"2D 模拟器":"分身桌面";
         Topmost = enabled;
         RailPanel.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
-        FocusPauseButton.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        FocusPauseButton.Visibility = ModeTitle.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
+        WorkspaceViews.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
         FocusPreviewButton.Content = enabled ? "退出专注" : "专注预览";
         FocusPreviewButton.ToolTip = enabled ? "已置顶，AI 操作时保持可见。点击或按 Esc 退出专注。" : "隐藏导航栏并置顶，AI 操作时不自动最小化";
         SetRailWidth();
@@ -701,6 +886,7 @@ public partial class MainWindow : Window
     {
         double width = focusedPreview ? 0 : ActualWidth < 930 ? 155 : 178;
         if (RailColumn.Width.Value != width) RailColumn.Width = new GridLength(width);
+        VersionText.Visibility = ActualWidth < 695 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ArrangeWorkbench(object sender, SizeChangedEventArgs e)
@@ -954,6 +1140,7 @@ public partial class MainWindow : Window
     private void SetMcpInput(object sender, RoutedEventArgs e)
     {
         inputAllowed = worker && McpInput.IsChecked == true && Sessions.IsActive(Sessions.Current);
+        if (!inputAllowed) Interlocked.Increment(ref DesktopTools.InputEpoch);
         Notice(inputAllowed ? "已允许 MCP 向分身前台窗口输入。" : "MCP 键鼠权限已关闭。");
         Store.Log("info", "CG309", inputAllowed ? "用户启用 MCP 键鼠。" : "MCP 键鼠关闭。");
     }
@@ -1000,10 +1187,19 @@ public partial class MainWindow : Window
                 }
                 if (loaded.Problem is not null) throw new CageException("CG401", loaded.Problem);
                 JsonElement args = Mcp.Arguments(request);
-                var previous = loaded.Settings;
+                var previous = Mcp.Str(args,"preset") switch
+                {
+                    null=>loaded.Settings,
+                    "editor"=>loaded.Settings with{DisplayWidth=2560,GameWidth=0,OcrWidth=2560},
+                    "playtest"=>loaded.Settings with{DisplayWidth=1920,GameWidth=0,OcrWidth=1600},
+                    "compact"=>loaded.Settings with{DisplayWidth=1600,GameWidth=1280,OcrWidth=1280},
+                    "browser"=>loaded.Settings with{DisplayWidth=1920,OcrWidth=1920},
+                    _=>throw new CageException("CG401","未知分身画面预设。")
+                };
                 var updated = previous with
                 {
-                    DisplayWidth = Mcp.Num(args, "displayWidth") ?? previous.DisplayWidth,
+                    DisplayWidth = CloneAudio.Number(args,"displayWidth",previous.DisplayWidth,1280,3840),
+                    GameWidth = CloneAudio.Number(args,"gameWidth",previous.GameWidth,0,3456),
                     SampleSeconds = Mcp.Num(args, "sampleSeconds") ?? previous.SampleSeconds,
                     PressurePercent = Mcp.Num(args, "pressurePercent") ?? previous.PressurePercent,
                     OcrWidth = Mcp.Num(args, "ocrWidth") ?? previous.OcrWidth,
@@ -1142,7 +1338,7 @@ public partial class MainWindow : Window
         focus.Click += (_, _) =>
         {
             DismissPreviewChoice();
-            if (PageHost.Visibility == Visibility.Visible) ClosePage();
+            SelectView(HomeView.Desktop);
             FocusPreview(true);
             if (WindowState == WindowState.Minimized) WindowState = previewRestoreState;
         };
@@ -1158,6 +1354,7 @@ public partial class MainWindow : Window
     {
         if (action == "begin")
         {
+            previewRestore.Stop();
             previewAutomationDepth++;
             previewAutomationAt = DateTime.UtcNow;
             if (!focusedPreview && settings.AutoMinimizeOnOperation && previewAutomationDepth == 1 && WindowState != WindowState.Minimized)
@@ -1173,7 +1370,7 @@ public partial class MainWindow : Window
             if (previewAutomationDepth == 0)
             {
                 lastPreviewEnd = DateTime.UtcNow;
-                RestorePreviewWindow();
+                if (previewAutoMinimized) previewRestore.Start();
             }
             return ToolResult.From(new { ok = true, active = previewAutomationDepth > 0, minimized = WindowState == WindowState.Minimized });
         }
@@ -1182,6 +1379,7 @@ public partial class MainWindow : Window
 
     private void RestorePreviewWindow()
     {
+        previewRestore.Stop();
         if (!previewAutoMinimized) return;
         previewAutoMinimized = false;
         if (WindowState == WindowState.Minimized) WindowState = previewRestoreState;
@@ -1231,33 +1429,40 @@ public partial class MainWindow : Window
         catch (Exception error) { Report(error, "CG205"); }
     }
 
-    // In-app pages: dialogs become pages without a modal window. The PageHost overlays the
-    // content row; the left nav stays visible; clicking the same nav replaces the current page.
+    private void ShowSetupHelp(object sender,RoutedEventArgs e)=>
+        SetupHelp.Show(this,SetupHelpButton.Tag as string??"team");
+
     private void ShowPageContent(string title, FrameworkElement content, Window? carrier, Button? nav)
     {
-        if (PageHost.Visibility == Visibility.Visible) ClosePage();
+        if (PageHost.Visibility == Visibility.Visible) DetachPage();
         pageWindow = carrier;
         FocusPreview(false);
-        PageTitleText.Text = title.Replace(" · CageUGC", "", StringComparison.Ordinal);
+        bool maintenance = nav == DiagnoseViewButton || nav == RuntimesViewButton || nav == LogsViewButton || nav == NetworkViewButton;
+        SetupHelpButton.Visibility=!worker&&(nav==CollaborationNavButton||nav==ExtensionsNavButton||nav==DiagnoseViewButton)
+            ?Visibility.Visible:Visibility.Collapsed;
+        SetupHelpButton.Tag=nav==ExtensionsNavButton?"extensions":maintenance?"desktop":"team";
+        SetupHelpButton.Content=maintenance?"让 AI 帮我排查":"让 AI 帮我配置";
+        MaintenanceViews.Visibility = maintenance && !worker ? Visibility.Visible : Visibility.Collapsed;
+        PageTitleText.Text = maintenance && !worker ? "诊断与维护" : title.Replace(" · CageUGC", "", StringComparison.Ordinal);
+        if(nav==ExtensionsNavButton)PageTitleText.Text="扩展（实验性）";
+        if (maintenance)
+        {
+            foreach (var view in new[] { DiagnoseViewButton, RuntimesViewButton, LogsViewButton, NetworkViewButton })
+                SelectButton(view, view == nav);
+            nav = MaintenanceNavButton;
+        }
         Ui.EmbedPage(content);
         PageContent.Content = content;
-        // WindowsFormsHost (RDP preview) is an airspace child and always renders above WPF content.
-        // Collapse the preview / workbench while a page is open so the page is actually visible.
-        PreviewCard.Visibility = Visibility.Collapsed;
-        Workbench.Visibility = Visibility.Collapsed;
+        // Hide both HWND surfaces before presenting a WPF page.
+        PreviewCard.Visibility = Workbench.Visibility = SimulatorHost.Visibility = FilesHost.Visibility = Visibility.Collapsed;
         MainHeader.Visibility = ViewerControls.Visibility = Visibility.Collapsed;
         PageHost.Visibility = Visibility.Visible;
         HighlightNav(nav);
     }
 
-    private void ClosePage()
+    private void DetachPage()
     {
         PageContent.Content = null;
-        PageHost.Visibility = Visibility.Collapsed;
-        MainHeader.Visibility = Visibility.Visible;
-        ViewerControls.Visibility = worker ? Visibility.Collapsed : Visibility.Visible;
-        if (worker) { PreviewCard.Visibility = Visibility.Collapsed; Workbench.Visibility = Visibility.Visible; }
-        else { PreviewCard.Visibility = Visibility.Visible; Workbench.Visibility = Visibility.Collapsed; }
         var carrier = pageWindow;
         pageWindow = null;
         if (carrier is not null)
@@ -1266,20 +1471,27 @@ public partial class MainWindow : Window
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
         }
-        HighlightNav(HomeNavButton);
+    }
+
+    private void ClosePage()
+    {
+        DetachPage();
+        PageHost.Visibility = Visibility.Collapsed;
+        MainHeader.Visibility = Visibility.Visible;
+        SelectView(homeView);
     }
 
     private void ClosePage(object sender, RoutedEventArgs e) => ClosePage();
 
     private void HighlightNav(Button? active)
     {
-        foreach (var button in new[] { HomeNavButton, ExchangeNavButton, NetworkNavButton, RuntimesNavButton, LogsNavButton,
-            CollaborationNavButton, SharedNavButton, SettingsNavButton, DiagnoseNavButton, NoticeNavButton })
+        foreach (var button in new[] { HomeNavButton, LabNavButton, ExtensionsNavButton, CollaborationNavButton,
+            MaintenanceNavButton, SettingsNavButton })
+        {
             button.Style = (Style)FindResource(button == active ? "NavCurrent" : "Nav");
+            AutomationProperties.SetItemStatus(button, button == active ? "已选中" : "");
+        }
     }
-
-    private void OpenUsageNotice(object sender, RoutedEventArgs e) =>
-        ShowPageContent(UsageNotice.Title, UsageNotice.Page(), null, NoticeNavButton);
 
     private void ShowDialogAsPage(Window dialog, Button? nav)
     {
@@ -1288,48 +1500,99 @@ public partial class MainWindow : Window
         ShowPageContent(dialog.Title, content, dialog, nav);
     }
 
-    private async void CheckUpdateClicked(object sender, RoutedEventArgs e) => await CheckUpdate(true);
+    private void ShowUpdateStatus()
+    {
+        string? version = availableRelease?.Version.ToString();
+        UpdateBadge.Visibility = version != null ? Visibility.Visible : Visibility.Collapsed;
+        SettingsNavButton.ToolTip = version != null ? $"可更新至 {version}，请打开「关于软件」" : "应用、外观、分身、MCP 和关于软件";
+        about?.SetStatus(checkingUpdate, downloadingUpdate, version, updateStatus);
+    }
+
+    internal bool RestoringUpdate {get;private set;}
+    private bool UpdateBlocked()=>reviewQueue?.Busy==true || SimulatorWindow.Running || StudioUpdates.Busy || simulatorPage?.Busy==true || codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId);
+    private async Task RestoreUpdate()
+    {
+        if(checkingUpdate||worker||closing||AppUpdates.Busy)return;
+        string root=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var point=UpdateTransaction.Read(root,Program.Version);
+        if(point==null||UpdateBlocked())
+        {
+            Ui.Alert(this,"恢复上一版本","请确认备份仍可用，并先保存工作、退出分身、AI 会话和本安装目录的 MCP 连接。");
+            return;
+        }
+        if(!Ui.Confirm(this,"回退 CageUGC",$"将核对备份并恢复至 {point.Info.From}。已保存的工程与本机设置保留，旧版可能无法使用新增功能。","回退并重启","取消"))return;
+        using var progress=AppUpdates.Begin("检查回退条件",close.Token);
+        checkingUpdate=true;
+        try
+        {
+            updateStatus="正在验证备份和本机文件。";ShowUpdateStatus();
+            await Task.Run(()=>UpdateTransaction.CheckRestore(point,root,progress,progress.Token),progress.Token);
+            progress.Token.ThrowIfCancellationRequested();
+            if(closing)return;
+            if(UpdateBlocked())throw new IOException("有新会话占用当前安装，请先关闭再试。");
+            RestoringUpdate=true;UpdatePayload=point.Payload;
+            Close();
+            if(!closing&&!endingIntegrations){UpdatePayload=null;RestoringUpdate=false;}
+        }
+        catch(OperationCanceledException){updateStatus="已取消回退。";}
+        catch(Exception e){updateStatus="未启动回退。";if(!closing)Ui.Alert(this,"无法回退",e.Message,AlertKind.Warning);}
+        finally{checkingUpdate=false;if(!closing)ShowUpdateStatus();}
+    }
 
     private async Task CheckUpdate(bool interactive)
     {
-        if (!UpdateButton.IsEnabled || closing) return;
-        UpdateButton.IsEnabled = false;
+        if (checkingUpdate || closing || worker) return;
+        using var progress=AppUpdates.Begin("查询稳定版本",close.Token);
+        checkingUpdate = true;
+        updateStatus = "正在检查 GitHub 上的稳定版本…";
+        ShowUpdateStatus();
         try
         {
             if (interactive || availableRelease == null)
-                availableRelease = await ReleaseUpdate.Check(close.Token);
+                availableRelease = await ReleaseUpdate.Check(progress.Token);
             if (closing) return;
-            UpdateLabel.Text = availableRelease is { } update ? $"更新至 {update.Version}" : "软件更新";
+            updateStatus = availableRelease is { } update ? $"发现新版本 {update.Version}。安装时保留本机设置和数据。" :
+                $"已检查稳定版本，当前无需更新。   {DateTime.Now:MM-dd HH:mm}";
+            ShowUpdateStatus();
             if (!interactive) return;
             if (availableRelease is not { } release)
             {
                 Ui.Alert(this, "软件更新", $"当前版本为 {Program.Version}，没有更新的稳定版。");
                 return;
             }
-            if (codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId))
+            if (UpdateBlocked())
             {
-                Ui.Alert(this, "软件更新", "请先保存工作并退出分身、AI 会话和同一安装目录里的 MCP 连接，然后更新。");
+                Ui.Alert(this, "软件更新", "请先保存工作，等待模拟器更新或拼图任务结束，并退出分身、AI 会话和本安装目录的 MCP 连接，再安装更新。");
                 return;
             }
             if (!Ui.Confirm(this, "安装软件更新", $"从 GitHub 下载 CageUGC {release.Version}。校验成功后关闭并重新打开工作台，本机数据保留。", "下载并安装", "稍后")) return;
-            UpdateLabel.Text = "正在下载…";
-            string payload = await ReleaseUpdate.Stage(release, close.Token);
+            downloadingUpdate = true;
+            updateStatus = "正在下载并校验更新包。";
+            ShowUpdateStatus();
+            string payload = await ReleaseUpdate.Stage(release, progress.Token,progress);
+            progress.Token.ThrowIfCancellationRequested();
             if (closing) return;
-            if (codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId))
+            if (UpdateBlocked())
                 throw new IOException("有会话在下载期间启动。请保存并关闭占用后重试。");
             UpdatePayload = payload;
             Close();
-            if (!closing) UpdatePayload = null;
+            if (!closing && !endingIntegrations) UpdatePayload = null;
         }
-        catch (OperationCanceledException) when (close.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (progress.Token.IsCancellationRequested)
+        {
+            updateStatus="已取消，当前版本没有改变。";
+        }
         catch (Exception error)
         {
+            updateStatus = "本次更新检查或下载未完成，请稍后再试。";
             if (interactive && !closing) Ui.Alert(this, "软件更新失败", error.Message, AlertKind.Warning);
         }
         finally
         {
-            UpdateButton.IsEnabled = true;
-            UpdateLabel.Text = availableRelease is { } release ? $"更新至 {release.Version}" : "软件更新";
+            if (!closing && downloadingUpdate && UpdatePayload == null && updateStatus.StartsWith("正在下载",StringComparison.Ordinal))
+                updateStatus = "尚未安装更新。请先保存工作并关闭占用后重试。";
+            checkingUpdate = downloadingUpdate = false;
+            if (!closing) ShowUpdateStatus();
         }
     }
 
@@ -1337,7 +1600,17 @@ public partial class MainWindow : Window
     {
         try
         {
-            var dialog = new SettingsWindow(Store.Load().Settings) { Owner = this };
+            if (worker)
+            {
+                var info = new TabControl();
+                info.Items.Add(new SoftwareAbout(null).Tab);
+                ShowPageContent("设置", info, null, SettingsNavButton);
+                return;
+            }
+            if (pageWindow is SettingsWindow && PageHost.IsVisible) return;
+            about = new SoftwareAbout(() => CheckUpdate(true),AppUpdates,RestoreUpdate);
+            ShowUpdateStatus();
+            var dialog = new SettingsWindow(Store.Load().Settings, about) { Owner = this };
             dialog.PageCancelled = ClosePage;
             dialog.PageSaved = () =>
             {
@@ -1383,6 +1656,7 @@ public partial class MainWindow : Window
 
     private void Diagnose(object sender, RoutedEventArgs e)
     {
+        if (worker) { ViewLogs(sender,e); return; }
         var options = Store.Load();
         var lines = new List<string> { $"CageUGC {Program.Version}", $"当前会话 {Sessions.Current}",
             $"当前控制台会话 {Sessions.Console}", $"当前工作台 {(worker ? "在线" : "未在此窗口运行")}",
@@ -1425,31 +1699,92 @@ public partial class MainWindow : Window
                 catch (Exception error) { Report(error, "CG402"); }
             }), "Primary");
         panel.Children.Add(Ui.Report(report));
-        ShowPageContent("诊断与修复", panel, null, DiagnoseNavButton);
+        ShowPageContent("诊断与修复", panel, null, DiagnoseViewButton);
     }
 
     private void ViewLogs(object sender, RoutedEventArgs e)
     {
-        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, LogsNavButton);
+        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, LogsViewButton);
         try { ToolWindows.Logs(this); } finally { ToolWindows.PageHost = null; }
     }
 
     private void OpenExchange(object sender, RoutedEventArgs e)
     {
-        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, ExchangeNavButton);
-        try { ToolWindows.ExchangeFiles(this, worker); } finally { ToolWindows.PageHost = null; }
+        try
+        {
+            if (fileWindow == null)
+            {
+                ToolWindows.PageHost = dialog =>
+                {
+                    var content = (FrameworkElement)dialog.Content;
+                    dialog.Content = null;
+                    Ui.EmbedPage(content);
+                    FilesHost.Content = content;
+                    fileWindow = dialog;
+                };
+                try { ToolWindows.ExchangeFiles(this, worker); } finally { ToolWindows.PageHost = null; }
+            }
+            SelectView(HomeView.Files);
+        }
+        catch(Exception error) { Report(error, "CG602"); }
     }
 
     private void OpenNetwork(object sender, RoutedEventArgs e)
     {
-        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, NetworkNavButton);
+        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, NetworkViewButton);
         try { ToolWindows.Network(this, worker); } finally { ToolWindows.PageHost = null; }
     }
 
     private void OpenRuntimes(object sender, RoutedEventArgs e)
     {
-        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, RuntimesNavButton);
+        ToolWindows.PageHost = dialog => ShowDialogAsPage(dialog, RuntimesViewButton);
         try { ToolWindows.Runtimes(this); } finally { ToolWindows.PageHost = null; }
+    }
+
+    private async Task CheckSimulatorUpdate(CancellationToken stop)
+    {
+        try
+        {
+            if(!SimulatorPackages.Due(SimulatorPackages.Read()) || StudioUpdates.Busy)return;
+            using var update=StudioUpdates.Begin("自动检查模拟器版本",stop);
+            string note=await Task.Run(()=>SimulatorPackages.Update(true,update.Token,update),update.Token);
+            if(note.Length>0)Store.Log("info","CG582",note);
+        }
+        catch(OperationCanceledException) { }
+        catch(Exception){Store.Log("warning","CG582","2D 模拟器自动更新暂时不可用，保留当前版本。");}
+    }
+
+    internal LabPage Lab=>lab??=new LabPage(this,()=>viewing);
+    private void OpenLab(object sender,RoutedEventArgs e)
+    {
+        if(worker)return;
+        try{ShowPageContent("测试中心",Lab.Root,null,LabNavButton);}
+        catch(Exception ex){Ui.Alert(this,"测试中心",CageException.From(ex).Display,AlertKind.Warning);}
+    }
+
+    private void OpenIntegrations(object sender,RoutedEventArgs e)
+    {
+        if(worker)return;
+        try
+        {
+            integrations??=new IntegrationsPage(this);
+            ShowPageContent("扩展",integrations.Root,null,ExtensionsNavButton);
+        }
+        catch(Exception ex){Ui.Alert(this,"扩展",CageException.From(ex).Display,AlertKind.Warning);}
+    }
+    private void OpenSimulator(object sender,RoutedEventArgs e)
+    {
+        try
+        {
+            if (simulatorPage == null)
+            {
+                simulatorPage = new SimulatorPage(this, worker, () => viewing, () => SelectView(HomeView.Desktop),StudioUpdates);
+                Ui.EmbedPage(simulatorPage.Root);
+                SimulatorHost.Content = simulatorPage.Root;
+            }
+            SelectView(HomeView.Simulator);
+        }
+        catch(Exception error){Ui.Alert(this,"2D 模拟器",CageException.From(error).Display,AlertKind.Warning);}
     }
 
     internal CodeDeskPage SessionsPage => codePage ??= new CodeDeskPage(this);
@@ -1458,22 +1793,11 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (PageHost.Visibility == Visibility.Visible) ClosePage();
+            if(pageWindow?.Tag is Action<int> select&&PageHost.IsVisible){select(-1);return;}
             CollaborationWindow.PageHost = dialog => ShowDialogAsPage(dialog, CollaborationNavButton);
             try { CollaborationWindow.Show(this); } finally { CollaborationWindow.PageHost = null; }
         }
         catch (Exception error) { Report(error, "CG800"); }
-    }
-
-    private void OpenSharedWorkspace(object sender, RoutedEventArgs e)
-    {
-        try
-        {
-            if (PageHost.Visibility == Visibility.Visible) ClosePage();
-            CollaborationWindow.PageHost = dialog => ShowDialogAsPage(dialog, SharedNavButton);
-            try { CollaborationWindow.Show(this, initialTab: 2); } finally { CollaborationWindow.PageHost = null; }
-        }
-        catch (Exception error) { Report(error, "CG822"); }
     }
 
     private void Notice(string message)

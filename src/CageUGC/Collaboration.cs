@@ -7,12 +7,14 @@ namespace CageUGC;
 
 internal sealed record CageActor(string Id, string Role, string Instance, string? Token)
 {
+    public string? ModelLabel {get;init;}
     private static readonly string InstanceId = Guid.NewGuid().ToString("N");
     internal static CageActor Local { get; } = new("local", "single", InstanceId, null);
     internal static CageActor FromEnvironment() => new(
         Environment.GetEnvironmentVariable("CAGE_AI_ID") ?? "local",
         Environment.GetEnvironmentVariable("CAGE_AI_ROLE") ?? "single",
-        InstanceId, Environment.GetEnvironmentVariable("CAGE_AI_TOKEN"));
+        InstanceId, Environment.GetEnvironmentVariable("CAGE_AI_TOKEN"))
+        {ModelLabel=ActivityTrace.Model(Environment.GetEnvironmentVariable("CAGE_MODEL_LABEL"))};
     internal static CageActor Configured(string id, string role, string? token) => new(id, role, InstanceId, token);
     internal bool Coordinator => Role is "coordinator" or "builtin";
 }
@@ -41,19 +43,33 @@ internal sealed record TeamOptions(bool Enabled, bool BuiltIn, string Key, Dicti
     internal static bool ValidName(string? value) => value is { Length: > 0 and <= 30 } && NamePattern.IsMatch(value);
     internal static string Token() => Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
 
+    // Keep checking the actual file on every reauthorization. Only identical
+    // bytes may reuse a validated policy (including after atomic replacement).
+    private static readonly object CacheLock = new();
+    private static byte[]? lastBytes;
+    private static TeamOptions? lastOptions;
     internal static TeamOptions Load()
     {
         if (!File.Exists(FileName)) return new(false, false, "", new(StringComparer.Ordinal), "");
         try
         {
             if (new FileInfo(FileName).Length > 16384) throw new JsonException("协作配置超出大小上限。");
-            var value = JsonSerializer.Deserialize<TeamOptions>(File.ReadAllBytes(FileName), Store.Wire);
+            byte[] bytes = File.ReadAllBytes(FileName);
+            lock (CacheLock)
+                if (lastOptions != null && bytes.AsSpan().SequenceEqual(lastBytes))
+                    return lastOptions;
+            var value = JsonSerializer.Deserialize<TeamOptions>(bytes, Store.Wire);
             if (value is null || !ValidToken(value.Key) || value.Workers is null || value.Workers.Count > 12 ||
                 value.Workers.Any(pair => !ValidName(pair.Key) || pair.Key is Leader or BuiltInId or "local" or "operator" || !ValidToken(pair.Value)) ||
                 !Guid.TryParseExact(value.Revision, "N", out _) ||
                 value.Rules is { } rules && (rules.Length > 12 || rules.Any(rule => rule is null || !rule.IsValid) ||
                     rules.Select(rule => rule.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != rules.Length))
                 throw new JsonException("协作配置字段无效。");
+            lock (CacheLock)
+            {
+                lastBytes = bytes;
+                lastOptions = value;
+            }
             return value;
         }
         catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
@@ -187,6 +203,15 @@ internal sealed class TeamCoordinator(TimeProvider? time = null)
             if (actor.Coordinator && lease is null) return;
             if (lease is { } current && current.Worker == actor.Id && current.Instance == actor.Instance) return;
             throw new CageException("CG804", lease is null ? "请申请桌面租约，再由调度者批准。" : $"桌面由 {lease.Worker} 暂时持有。");
+        }
+    }
+
+    internal void CheckManual(TeamOptions options,CageActor actor)
+    {
+        lock(sync)
+        {
+            Refresh(options,actor);
+            if(lease!=null)throw new CageException("CG804","当前有 AI 持有分身，请先等它释放租约。");
         }
     }
 

@@ -172,11 +172,13 @@ jobs:
             $mcpOut | ForEach-Object { Write-Host ([string]$_) }
             if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
             $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
-            if ($mcpJson.count -ne 8) { throw "Expected 8 offline MCP checks, got $($mcpJson.count)" }
+            if ($mcpJson.count -ne 11) { throw "Expected 11 offline MCP checks, got $($mcpJson.count)" }
 
             if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory created before first-run GUI smoke' }
             & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Test-FirstRunSmoke.ps1') -PackageDir $pkg
             if ($LASTEXITCODE -ne 0) { throw "First-run GUI smoke failed with exit code $LASTEXITCODE" }
+            & node (Join-Path $env:GITHUB_WORKSPACE 'tests\agent-guide.cjs') $exe
+            if ($LASTEXITCODE -ne 0) { throw 'MCP tool and prompt validation failed.' }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-verify-zip.ps1')
           [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))

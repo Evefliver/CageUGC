@@ -1,0 +1,160 @@
+using System.IO;
+using System.IO.Compression;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text.Json;
+using CageUGC;
+
+internal static class UpdateChecks
+{
+    private sealed class Meter(Action<UpdateStep> on):IProgress<UpdateStep>
+    {
+        public void Report(UpdateStep value)=>on(value);
+    }
+    private sealed class Net(Func<HttpRequestMessage,HttpResponseMessage> response):HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(response(request));
+    }
+    private static readonly List<string> checks=[];
+    private static void Check(bool ok,string title)
+    {
+        if(!ok)throw new Exception(title);
+        checks.Add(title);
+    }
+    private static string Hash(string file)
+    {
+        using var input=File.OpenRead(file);
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+    private static void Verify(string root)
+    {
+        if(!root.Contains("qa-120-studio")||Directory.Exists(root))throw new Exception("use new isolated test directory");
+        Directory.CreateDirectory(root);
+    }
+    internal static async Task Faults(string root)
+    {
+        Verify(root);
+        var url=new Uri("https://example.invalid/sample");
+        var list=new List<UpdateStep>();
+        var meter=new Meter(list.Add);
+        string file=Path.Combine(root,"sample");
+        int attempt=0;
+        using var client=new HttpClient(new Net(q=>{
+            if(attempt++==0)
+            {
+                var shortRead=new ByteArrayContent([1,2,3]);
+                shortRead.Headers.ContentLength=6;
+                return new(HttpStatusCode.OK){Content=shortRead};
+            }
+            Check(q.Headers.Range?.Ranges.Single().From==3,"resume at exact offset");
+            var bytes=new ByteArrayContent([4,5,6]);
+            bytes.Headers.ContentRange=new ContentRangeHeaderValue(3,5,6);
+            return new(HttpStatusCode.PartialContent){Content=bytes};
+        }));
+        await UpdateDownload.FileTo(client,url,file,10,"bytes",meter,default);
+        Check(File.ReadAllBytes(file).SequenceEqual(new byte[]{1,2,3,4,5,6})&&list.Last().Ratio==1,"truncated download recovered");
+        Check(list.Any(v=>v.Stage.Contains("重试"))&&list.All(v=>v.Ratio is >=0 and <=1),"phase progress and retry");
+        attempt=0;
+        using var transient=new HttpClient(new Net(_=>attempt++==0?new(HttpStatusCode.ServiceUnavailable):
+            new(HttpStatusCode.OK){Content=new ByteArrayContent([9])}));
+        Check((await UpdateDownload.Small(transient,url,16,default)).Single()==9&&attempt==2,"temporary server failure retry");
+        attempt=0;
+        using var missing=new HttpClient(new Net(_=>{attempt++;return new(HttpStatusCode.NotFound);}));
+        Check((await UpdateDownload.Small(missing,url,16,default,true)).Length==0&&attempt==1,"missing release is not retried");
+        using var cancel=new CancellationTokenSource();
+        using var body=new HttpClient(new Net(_=>new(HttpStatusCode.OK){Content=new ByteArrayContent([1,2,3,4])}));
+        try{await UpdateDownload.FileTo(body,url,file+"2",100,"cancel",new Meter(_=>cancel.Cancel()),cancel.Token);throw new Exception();}
+        catch(OperationCanceledException){checks.Add("cancelled download");}
+        try{await UpdateDownload.FileTo(body,url,file+"3",2,"cap",null,default);throw new Exception();}
+        catch(InvalidDataException){checks.Add("size cap");}
+        Check(new UpdateStep("x",250,null,Bytes:true).Ratio==null,"unknown length indeterminate");
+        string src=Path.Combine(root,"payload"),target=Path.Combine(root,"installed");
+        Directory.CreateDirectory(src);Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(src,"a.dll"),"new");
+        File.WriteAllText(Path.Combine(src,"added.dll"),"new");
+        File.WriteAllText(Path.Combine(src,"CageUGC.exe"),"new");
+        File.WriteAllText(Path.Combine(target,"CageUGC.exe"),"prior");
+        File.WriteAllText(Path.Combine(target,"a.dll"),"prior");
+        string main=Path.Combine(target,"CageUGC.exe");
+        bool Original()=>File.ReadAllText(main)=="prior"&&File.ReadAllText(Path.Combine(target,"a.dll"))=="prior"&&!File.Exists(Path.Combine(target,"added.dll"));
+        var plan=UpdateTransaction.Plan(src,target);
+        using(var held=File.Open(main,FileMode.Open,FileAccess.Read,FileShare.Read))
+        {
+            try{UpdateTransaction.Apply(plan,src,target,Path.Combine(root,"locked"),false,meter);throw new Exception("lock ignored");}
+            catch(IOException){Check(Original(),"locked last file restores partial writes");}
+        }
+        try{UpdateTransaction.Apply(plan,src,target,Path.Combine(root,"bad-probe"),false,meter,()=>throw new IOException("test"));}
+        catch(IOException){Check(Original(),"failed startup probe restores previous app");}
+        Check(list.Any(x=>x.Stage.Contains("还原")),"rollback progress");
+        var state=new StudioInstall(new("123","1.0.0","1.0.0",false),Automatic:true,Checked:DateTimeOffset.UtcNow.AddMinutes(-35));
+        Check(!SimulatorPackages.Due(state)&&SimulatorPackages.Due(state with{Failed=true})&&!SimulatorPackages.Due(state with{Automatic=false,Failed=true}),"separate retry interval for failed checks");
+        var release=new ReleaseUpdate.Release(new Version(1,2,0),"CageUGC-1.2.0-win-x64",url,new Uri("https://example.invalid/hash"));
+        using var mismatch=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=req.RequestUri==url?new ByteArrayContent([0,1,2]):
+            new StringContent(new string('0',64)+"  "+release.Package+".zip")}));
+        try{await ReleaseUpdate.Stage(release,default,meter,mismatch);throw new Exception("hash not checked");}
+        catch(IOException e){Check(e.Message.Contains("SHA-256"),"bad checksum rejected before unpack");}
+        foreach(var bad in new[]{"../x","Data/abc","tools/settings.json",Path.GetPathRoot(root)!.Replace((char)92,'/')+"tmp","aux.txt"})
+        {
+            try{ReleaseUpdate.ValidateRelative(bad);throw new Exception("accepted "+bad);}
+            catch(IOException){checks.Add("refuse "+bad);}
+        }
+        Output(root,list);
+    }
+
+    internal static async Task Package(string root,string old,string archive)
+    {
+        Verify(root);
+        var list=new List<UpdateStep>();
+        var meter=new Meter(list.Add);
+        string app=Path.Combine(root,"installed");
+        Check(Hash(old)==File.ReadAllText(old+".sha256").Split(' ')[0].Trim(),"original checksum");
+        Check(Hash(archive)==File.ReadAllText(archive+".sha256").Split(' ')[0].Trim(),"new checksum");
+        ZipFile.ExtractToDirectory(old,root);
+        app=Path.Combine(root,"CageUGC-1.1.0-win-x64");
+        var original=Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories).ToDictionary(f=>Path.GetRelativePath(app,f),Hash);
+        string from=UpdateTransaction.Build(app);
+        Check(from.StartsWith("1.1.0+"),"actual 1.1.0 install");
+        var release=new ReleaseUpdate.Release(new Version(1,2,0),"CageUGC-1.2.0-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
+        using var transport=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(
+            req.RequestUri==release.Zip?archive:archive+".sha256"))}));
+        var payload=await ReleaseUpdate.Stage(release,default,meter,transport);
+        string expected=CageUGC.Program.Version;
+        Check(UpdateTransaction.Build(payload)==expected,"version paired with package");
+        var job=Path.Combine(app,"Data","Updates",Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(job);
+        string staging=Path.Combine(job,"app");
+        Directory.Move(payload,staging);
+        string settings=Path.Combine(app,"Data","settings.json");
+        string project=Path.Combine(app,"Data","Simulator","Projects","QA.save.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(project)!);
+        File.WriteAllText(settings,"{\"appearance\":\"dark\",\"displayWidth\":1920}");
+        File.WriteAllText(project,"{\"test\":true}");
+        string settingsHash=Hash(settings),projectHash=Hash(project);
+        string info=ReleaseUpdate.Install(app,staging,0,false,meter);
+        Check(UpdateTransaction.Build(app)==expected&&info.Contains(expected),"real self-contained install and startup probe");
+        Check(Hash(settings)==settingsHash&&Hash(project)==projectHash,"settings and project unchanged on install");
+        var backup=UpdateTransaction.Read(app,expected)??throw new Exception("no recovery");
+        string readme=Path.Combine(app,"README.md");
+        byte[] prior=File.ReadAllBytes(readme);
+        File.AppendAllText(readme,"local edit");
+        try{UpdateTransaction.CheckRestore(backup,app,meter,default);throw new Exception("local change ignored");}
+        catch(IOException){checks.Add("protect modified local files");}
+        File.WriteAllBytes(readme,prior);
+        string restored=ReleaseUpdate.Install(app,staging,0,true,meter);
+        Check(UpdateTransaction.Build(app)==from&&restored.Contains(from),"previous program version restored");
+        Check(Hash(settings)==settingsHash&&Hash(project)==projectHash,"settings and project unchanged on restore");
+        Check(original.All(p=>Hash(Path.Combine(app,p.Key))==p.Value),"all "+original.Count+" original files match");
+        Check(!File.Exists(Path.Combine(app,"CageUGC.Voice.exe"))&&UpdateTransaction.Read(app,expected)==null,"new-only files retired");
+        Check(list.Any(p=>p.Bytes&&p.Ratio==1)&&list.Any(p=>p.Stage.Contains("解压")&&p.Ratio==1)&&list.Any(p=>p.Stage.Contains("安装")&&p.Ratio==1),"real package progress");
+        Output(root,list);
+    }
+    private static void Output(string root,List<UpdateStep> list)
+    {
+        string summary=JsonSerializer.Serialize(new{version=CageUGC.Program.Version,count=checks.Count,checks,
+            phases=list.GroupBy(t=>t.Stage).Select(x=>new{x.Key,events=x.Count(),last=x.Last().Label})},Store.Json);
+        File.WriteAllText(Path.Combine(root,"verified.json"),summary);
+        Console.WriteLine(summary);
+    }
+}
