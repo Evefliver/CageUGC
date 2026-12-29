@@ -38,7 +38,7 @@ internal static class DeskProtocol
     }
 }
 
-internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<ToolResult>> call, bool viewer = false,
+internal sealed partial class SessionPipe(Func<JsonElement, CancellationToken, Task<ToolResult>> call, bool viewer = false,
     Func<CageActor,JsonElement,CancellationToken,Task<ToolResult>>? setup=null) : IDisposable
 {
     private const int Slots = 8;
@@ -64,10 +64,11 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
 
     internal static int ExecutionSeconds(JsonElement call) => McpCatalog.ResolveAlias(Mcp.Str(call, "name")) switch
     {
-        SetupCoach.Ai or SetupCoach.Extensions=>120,
+        SetupCoach.Studio=>180,
+        SetupCoach.Ai or SetupCoach.Extensions or SetupCoach.Editor or SetupCoach.Mas or SetupCoach.Lens or SetupCoach.Maintenance=>120,
         SetupCoach.Team or SetupCoach.Doctor=>32,
         ExtensionHub.Name or Checkpoint.Name or "cage_operate" or "cage_qx" or "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open" or "cage_script" => 120,
-        SimulatorTool.Name when Mcp.Str(Mcp.Arguments(call),"action")=="fit" => 460,
+        SimulatorTool.Name when Mcp.Str(Mcp.Arguments(call),"action") is "fit" or "package" => 460,
         SimulatorTool.Name => 65,
         "cage_launch" when Mcp.Str(Mcp.Arguments(call), "app") == "game" => 50,
         "cage_browser"=>32,
@@ -103,11 +104,12 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
                         request.Actor is null || request.Call.ValueKind != JsonValueKind.Object)
                         throw new CageException("CG810", "协作协议版本、请求编号或请求体无效。");
                     int callerPid = 0;
-                    if ((Mcp.Str(request.Call, "name") is "cage_audio_start" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool ||
+                    if ((Mcp.Str(request.Call, "name") is SetupCoach.Studio or "cage_audio_start" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool ||
                         Mcp.Str(Mcp.Arguments(request.Call), "feedId") != null ||
                         Mcp.Str(Mcp.Arguments(request.Call), "liveId") != null) &&
                         (!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out callerPid) || callerPid<=0))
                         throw new CageException("CG362","无法核实客户端。");
+                    StudioGuard.Caller.Value=callerPid;
                     result = await Dispatch(request, callerPid, execution.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (!disconnected.IsCancellationRequested)
@@ -116,6 +118,7 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
                 { result = ToolResult.Error(error); }
                 finally
                 {
+                    StudioGuard.Caller.Value=0;
                     ActivityTrace.End(timing,result);
                     OperationTiming.Current.Value = null;
                     await disconnected.CancelAsync().ConfigureAwait(false);
@@ -165,6 +168,8 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         JsonElement args = Mcp.Arguments(request.Call);
         // Internal preview signal from the clone workbench: handled directly by the console viewer
         // without team/operator authorization, like the viewer's own connection controls.
+        if (!viewer && name=="internal_game_window" && request.Actor.Role=="operator")
+            return ToolResult.From(GameLaunch.Inspect());
         if (viewer && name == "cage_preview") return await call(request.Call, token).ConfigureAwait(false);
         if(SetupCoach.Handles(name))
         {
@@ -292,17 +297,35 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
     {
         if (!viewer && !Sessions.IsWorkSession(session))
             throw new CageException("CG101", "MCP 目标未通过 Windows 分身/远程会话校验。");
+        // An elevated viewer may be talking to its normal-integrity workspace.
+        // Never allow a lower-integrity server to impersonate the client.
+        bool privileged=Privileges.Elevated;
         using var pipe = new NamedPipeClientStream(".", Name(session, viewer), PipeDirection.InOut,
-            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            PipeOptions.Asynchronous | (privileged ? PipeOptions.None : PipeOptions.CurrentUserOnly),
+            System.Security.Principal.TokenImpersonationLevel.Identification);
         try { await pipe.ConnectAsync(1350, cancellation); }
         catch (TimeoutException error)
         { throw new CageException("CG112", viewer ? "CageUGC 连接窗口未在线。" :
             "CageUGC 工作台未在线或正在处理请求。请在目标分身打开工作台。", error); }
+        catch (UnauthorizedAccessException) when (CanRelay && !Privileges.Elevated)
+        {
+            // Only retry the connection. No request frame has been sent yet.
+            return await ViaConsent(session, viewer, payload, actor ?? CageActor.Local, cancellation);
+        }
         catch (UnauthorizedAccessException error)
-        { throw new CageException("CG111", "Windows 拒绝连接本地 CageUGC 管道。请使用相同的 Windows 用户和权限。", error); }
+        { throw new CageException("CG111", "Windows 拒绝连接本地管道。请核对 Windows 用户，使用本安装的 CageUGC.Mcp.exe 重新连接。", error); }
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid) ||
             !ProcessIdToSessionId(pid, out uint verified) || verified != session)
             throw new CageException("CG101", "MCP 服务器进程与目标 Windows 会话不一致。");
+        if(privileged)
+        {
+            // CurrentUserOnly also compares owner elevation on Windows. When calling
+            // down from an elevated viewer, check the OS token SID, path and session
+            // explicitly before releasing the actor, credentials or request body.
+            using var peer=System.Diagnostics.Process.GetProcessById(checked((int)pid));
+            if(pid!=Environment.ProcessId && !Privileges.SameInstallation(peer,session))
+                throw new CageException("CG111","目标工作台的账户或安装目录不匹配。");
+        }
         using var clock = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         clock.CancelAfter(TimeSpan.FromSeconds(ExecutionSeconds(payload) + 5));
         try

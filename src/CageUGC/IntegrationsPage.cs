@@ -26,13 +26,14 @@ internal sealed partial class IntegrationsPage : IAsyncDisposable
     private readonly ProvidersPage providers;
     private readonly TabControl tabs=new();
     private sealed record RowView(string Client,string Rights,string Member);
-    internal static string Examples=>Path.Combine(AppContext.BaseDirectory,"examples");
+    internal static string Examples=>Path.Combine(AppPaths.Root,"Examples");
     private static readonly (ApiScope Scope,string Title,string Description)[] Options=
     [
         (ApiScope.Screen,"观察分身","窗口、截图、文字识别、锚点及页面检查"),
         (ApiScope.Control,"操作分身","含观察、键鼠、实时操作、工作流、网页和千星操作"),
         (ApiScope.Audio,"监听分身","需要另外打开工作台的监听权限"),
         (ApiScope.Simulator,"2D 模拟器","编辑、拟合、保存、试玩工程，操作还须有工作台授权"),
+        (ApiScope.Editor,"离线编辑器","读取已绑定的本机工程、资源和节点资料"),
         (ApiScope.Extensions,"调用外部工具","只允许使用你在「接入工具」中逐项开放的功能")
     ];
     internal IntegrationsPage(Window owner)
@@ -54,6 +55,7 @@ internal sealed partial class IntegrationsPage : IAsyncDisposable
         var api=new DockPanel{Margin=new(15)};
         Dock(api,Title("让其他程序使用 CageUGC"));
         Dock(api,Note("实验性功能。请先用测试项目接入，只给程序授予需要的权限。"));
+        Dock(api,Row(Button("绑定离线编辑器",()=>Try(()=>BetterBridge.Select(owner)))));
         Dock(api,state);
         Dock(api,Row(new TextBlock{Text="127.0.0.1",Margin=new(0,6,10,0)},port,toggle,
             Button("复制地址",()=>Try(()=>{Clipboard.SetText(server?.Address??"http://127.0.0.1:"+Port());Color(feedback,"已复制本机地址。","Success");})),
@@ -85,7 +87,7 @@ internal sealed partial class IntegrationsPage : IAsyncDisposable
     }
     private void ReadGuide()=>Try(()=>
     {
-        string guide=Path.Combine(AppContext.BaseDirectory,"API-1.2.0.md");
+        string guide=Path.Combine(AppPaths.Root,"Documentation","API-1.2.0.md");
         if(!File.Exists(guide))throw ClientGrant.Problem("未找到 API-1.2.0.md。");
         var dialog=Ui.Dialog(owner,"本机 API 和外部工具",850,670);
         var text=Ui.Report(File.ReadAllText(guide));

@@ -6,6 +6,7 @@ param(
     [string]$OutputRoot = '',
     [string]$BuildRoot = '',
     [string]$Configuration = 'Release',
+    [ValidateSet('Full','Modular')][string]$UpdateMode = 'Modular',
     [switch]$AllowPrebuiltNative
 )
 
@@ -37,12 +38,14 @@ $stagingParent = Join-Path (Join-Path $repoRoot 'artifacts\staging') ([guid]::Ne
 $stageDir = Join-Path $stagingParent $packageName
 New-Item -ItemType Directory -Path $stageDir | Out-Null
 
+$raw = Join-Path $stagingParent 'raw'
 $publishArgs = @(
     'publish', $csproj,
     '-c', $Configuration,
     '-r', 'win-x64',
     '--self-contained', 'true',
-    '-o', $stageDir,
+    '-o', $raw,
+    "-p:CagePortableRoot=$stageDir",
     "-p:CageOcrSdkVersion=$ocrSdk"
 )
 $objNative = Join-Path $repoRoot 'src\CageUGC\obj\QxWindowCapture.dll'
@@ -56,34 +59,61 @@ Write-Host ('Running: dotnet ' + ($publishArgs -join ' '))
 & dotnet @publishArgs
 if ($LASTEXITCODE -ne 0) { throw "dotnet publish failed with exit code $LASTEXITCODE" }
 
+# Place the native apphosts in the install root; group SDK dependencies under Runtime.
+# 1.1.x/1.2.x installers insist on three sidecars in the root of the full ZIP.
+function Copy-PackageFile([string]$source,[string]$relative) {
+    $target=Join-Path $stageDir $relative
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    [IO.File]::Copy($source,$target,$false)
+}
+foreach($file in Get-ChildItem -LiteralPath $raw -File -Recurse){
+    $rel=$file.FullName.Substring($raw.Length+1)
+    if($rel -eq 'CageUGC.exe' -or $rel -like '*.pdb' -or $rel -like 'examples\*'){continue}
+    if($rel -in @('CageUGC.dll','CageUGC.deps.json','CageUGC.runtimeconfig.json')){Copy-PackageFile $file.FullName $rel}
+    $dest=switch -Regex ($rel) {
+        '^CageUGC\.Ocr\.exe$' {'Modules\Vision\CageUGC.Ocr.exe';break}
+        '^CageUGC\.Voice\.exe$' {'Modules\Speech\CageUGC.Voice.exe';break}
+        '^QxWindowCapture\.dll$' {'Modules\Capture\CageUGC.Capture.dll';break}
+        '^CageUGC\.Compute\.dll$' {'Modules\Compute\CageUGC.Compute.dll';break}
+        '^(Anchors\\|OcrModels\\|ResearchScripts\\|Workflows\.json$)' {"Resources\$rel";break}
+        '^使用声明\.md$' {$rel;break}
+        default {"Runtime\$rel"}
+    }
+    Copy-PackageFile $file.FullName $dest
+}
+$docs = Join-Path $stageDir 'Documentation'
+[void][IO.Directory]::CreateDirectory($docs)
+
 # WebView2 XML files are IDE reference manuals, not dependencies of the self-contained desktop app.
 foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
-    $reference = Join-Path $stageDir "Microsoft.Web.WebView2.$assembly.xml"
+    $reference = Join-Path $stageDir "Runtime\Microsoft.Web.WebView2.$assembly.xml"
     if (Test-Path -LiteralPath $reference -PathType Leaf) { Remove-Item -LiteralPath $reference }
 }
 
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.2.1.md')).Replace('](../','](')
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.3.0.md')).Replace('](../','](')
 [IO.File]::WriteAllText((Join-Path $stageDir 'README.md'),$guide,[Text.UTF8Encoding]::new($false))
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $stageDir
-Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $stageDir
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $docs
+Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $docs
 $protocol = [IO.File]::ReadAllText((Join-Path $repoRoot 'PROTOCOL.md')).Replace('](docs/','](')
-[IO.File]::WriteAllText((Join-Path $stageDir 'PROTOCOL.md'),$protocol,[Text.UTF8Encoding]::new($false))
-Copy-Item (Join-Path $repoRoot 'docs\CONTROL-1.2.0.md') -Destination $stageDir
-Copy-Item (Join-Path $repoRoot 'docs\INPUT-1.1.0.md') -Destination $stageDir
-Copy-Item (Join-Path $repoRoot 'docs\CODE-1.1.0.md') -Destination $stageDir
+[IO.File]::WriteAllText((Join-Path $docs 'PROTOCOL.md'),$protocol,[Text.UTF8Encoding]::new($false))
+Copy-Item (Join-Path $repoRoot 'docs\CONTROL-1.2.0.md') -Destination $docs
+Copy-Item (Join-Path $repoRoot 'docs\INPUT-1.1.0.md') -Destination $docs
+Copy-Item (Join-Path $repoRoot 'docs\CODE-1.1.0.md') -Destination $docs
 # Preserve the upstream archive intact. Only the opt-in code workspace extracts it.
 $archiveName = 't3-0.1.18-win32-x64.zip'
 $t3Hash = 'BEB0551CC980EA54C04901D3F4266510EFA307D27B03FD7F8048A7A41784D26E'
-$componentDir = Join-Path $stageDir 'components'
+$componentDir = Join-Path $stageDir 'Modules'
 New-Item -ItemType Directory -Path $componentDir -Force | Out-Null
-& (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'mw_splat') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD)
-$examples = Join-Path $stageDir 'examples'
+& (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'Graphics') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD)
+$examples = Join-Path $stageDir 'Examples'
 New-Item -ItemType Directory -Path $examples -Force | Out-Null
 foreach ($tool in @('cage-client.cjs','cage_client.py','canvas-helper.cjs','canvas-stdio.json','canvas-rest.json','canvas-mcp-http.json')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot "extensions\$tool") -Destination $examples -Force
 }
-$archive = Join-Path $componentDir $archiveName
+$studio = Join-Path $componentDir 'Studio'
+[void][IO.Directory]::CreateDirectory($studio)
+$archive = Join-Path $studio $archiveName
 $cache = if ($env:CAGE_T3_ARCHIVE) { $env:CAGE_T3_ARCHIVE } else { Join-Path $repoRoot "artifacts\t3-110\$archiveName" }
 if (Test-Path -LiteralPath $cache) {
     Copy-Item -LiteralPath $cache -Destination $archive
@@ -91,12 +121,12 @@ if (Test-Path -LiteralPath $cache) {
     Invoke-WebRequest -Uri "https://github.com/pingdotgg/t3code/releases/download/v0.1.18/$archiveName" -OutFile $archive -MaximumRetryCount 2
 }
 if ((Get-FileHash -LiteralPath $archive).Hash -ne $t3Hash) { throw 'T3 Code SHA-256 mismatch' }
-Copy-Item (Join-Path $repoRoot 'docs\AUDIO-0.8.1.md') -Destination $stageDir
-$stageTools = Join-Path $stageDir 'tools'
+Copy-Item (Join-Path $repoRoot 'docs\AUDIO-0.8.1.md') -Destination $docs
+$stageTools = Join-Path $stageDir 'Tools'
 New-Item -ItemType Directory -Force -Path $stageTools | Out-Null
 Copy-Item (Join-Path $repoRoot 'tools\mcp-scripts\basic-ops.cjs') -Destination $stageTools -Force
 Copy-Item (Join-Path $repoRoot 'tools\mcp-scripts\mcp-client.cjs') -Destination $stageTools -Force
-Copy-Item (Join-Path $repoRoot 'licenses') -Destination (Join-Path $stageDir 'licenses') -Recurse -Force
+Copy-Item (Join-Path $repoRoot 'licenses') -Destination (Join-Path $stageDir 'Licenses') -Recurse -Force
 Copy-Item (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
 Copy-Item (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stageDir 'THIRD-PARTY-NOTICES.md') -Force
 
@@ -106,7 +136,7 @@ $models = @{
     rec = '5825FC7EBF84AE7A412BE049820B4D86D77620F204A041697B0494669B1742C5'
 }
 foreach ($key in $models.Keys) {
-    $model = Join-Path $stageDir ("OcrModels/ch_PP-OCRv5_" + $key + "_mobile.onnx")
+    $model = Join-Path $stageDir ("Resources/OcrModels/ch_PP-OCRv5_" + $key + "_mobile.onnx")
     if ((Get-FileHash -LiteralPath $model).Hash -ne $models[$key]) { throw "Model hash mismatch: $key" }
 }
 
@@ -119,15 +149,15 @@ $forbiddenFiles = @(Get-ChildItem -LiteralPath $stageDir -File -Recurse -Force |
 if ($forbiddenFiles.Count -gt 0) { throw "Refusing to package local settings or capture files: $($forbiddenFiles.FullName -join ', ')" }
 
 $required = @(
-    'examples\canvas-helper.cjs','examples\cage-client.cjs','examples\cage_client.py','API-1.2.0.md','MCP-TOOLS.md',
-    'Microsoft.AspNetCore.Server.Kestrel.Core.dll','components\mw_splat\learn.exe','components\mw_splat\mw_splat.exe',
-    'components\mw_splat\source.zip','components\mw_splat\third-party.zip','components\mw_splat\MPL-2.0.txt','components\mw_splat\component.json',
-    'CageUGC.exe', 'CageUGC.Ocr.exe', 'CageUGC.Voice.exe', 'QxWindowCapture.dll', 'Workflows.json',
-    'README.md', 'CONTROL-1.2.0.md', 'INPUT-1.1.0.md', 'AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
-    'CODE-1.1.0.md', 'components\t3-0.1.18-win32-x64.zip', 'licenses\T3-Code-MIT.txt',
-    'onnxruntime.dll', 'Microsoft.ML.OnnxRuntime.dll', 'licenses\ONNXRuntime-MIT.txt',
+    'examples\canvas-helper.cjs','examples\cage-client.cjs','examples\cage_client.py','Documentation\API-1.2.0.md','Documentation\MCP-TOOLS.md',
+    'Runtime\Microsoft.AspNetCore.Server.Kestrel.Core.dll','Modules\Graphics\learn.exe','Modules\Graphics\mw_splat.exe',
+    'Modules\Graphics\source.zip','Modules\Graphics\third-party.zip','Modules\Graphics\MPL-2.0.txt','Modules\Graphics\component.json',
+    'CageUGC.exe', 'CageUGC.Mcp.exe','Modules\Compute\CageUGC.Compute.dll','Modules\Vision\CageUGC.Ocr.exe', 'Modules\Speech\CageUGC.Voice.exe', 'Modules\Capture\CageUGC.Capture.dll', 'Resources\Workflows.json',
+    'README.md', 'Documentation\CONTROL-1.2.0.md', 'Documentation\INPUT-1.1.0.md', 'Documentation\AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
+    'Documentation\CODE-1.1.0.md', 'Modules\Studio\t3-0.1.18-win32-x64.zip', 'licenses\T3-Code-MIT.txt',
+    'Runtime\onnxruntime.dll', 'Runtime\Microsoft.ML.OnnxRuntime.dll', 'licenses\ONNXRuntime-MIT.txt',
     'licenses\RapidOCR-Apache-2.0.txt', 'licenses\RapidOCR-MODEL-LICENSES.md',
-    'Microsoft.Web.WebView2.Wpf.dll', 'Microsoft.Web.WebView2.Core.dll', 'WebView2Loader.dll',
+    'Runtime\Microsoft.Web.WebView2.Wpf.dll', 'Runtime\Microsoft.Web.WebView2.Core.dll', 'Runtime\WebView2Loader.dll',
     'CageUGC-Start.cmd', 'CageUGC-Workspace.cmd',
     'tools\basic-ops.cjs', 'tools\mcp-client.cjs',
     'licenses\GPL-3.0.txt', 'licenses\DOTNET-LICENSE.txt', 'licenses\DOTNET-ThirdPartyNotices.txt'
@@ -143,7 +173,7 @@ if (-not $productVersion.StartsWith($version, [StringComparison]::Ordinal)) {
 }
 
 if (-not $AllowPrebuiltNative) {
-    $pkgNative = Join-Path $stageDir 'QxWindowCapture.dll'
+    $pkgNative = Join-Path $stageDir 'Modules\Capture\CageUGC.Capture.dll'
     if (-not (Test-Path -LiteralPath $objNative)) { throw "Native build output missing: $objNative" }
     if ((Get-FileHash $objNative -Algorithm SHA256).Hash -ne (Get-FileHash $pkgNative -Algorithm SHA256).Hash) {
         throw 'Packaged QxWindowCapture.dll does not match the native DLL built from source'
@@ -182,6 +212,9 @@ $hash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToUpperInvar
 $shaContent = "$hash  $packageName.zip`n"
 [IO.File]::WriteAllText($shaPath, $shaContent, [Text.UTF8Encoding]::new($false))
 
+if($UpdateMode -eq 'Modular'){
+    & (Join-Path $PSScriptRoot 'New-Modules.ps1') -StageDir $stageDir -OutputRoot $OutputRoot
+}
 Write-Host "Verified staged payload: $stageDir"
 
 $summary = [ordered]@{

@@ -376,8 +376,8 @@ internal sealed class SettingsWindow : Window
             {
                 string? path = Pick(GetWindow(panel), folder, choose ?? "");
                 if (path is not null) field.Text = Path.IsPathFullyQualified(path) &&
-                    path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase) ?
-                    Path.GetRelativePath(AppContext.BaseDirectory, path) : path;
+                    path.StartsWith(AppPaths.Root, StringComparison.OrdinalIgnoreCase) ?
+                    Path.GetRelativePath(AppPaths.Root, path) : path;
             };
             row.Children.Add(button);
         }

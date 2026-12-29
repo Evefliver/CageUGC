@@ -38,7 +38,7 @@ internal sealed class SoftwareAbout
         content.Children.Add(top);
         content.Children.Add(status);
         if(channel!=null)content.Children.Add(new UpdateMeter(channel));
-        if(restore!=null&&UpdateTransaction.Read(AppContext.BaseDirectory,Program.Version) is { } prior)
+        if(restore!=null&&UpdateTransaction.Read(AppPaths.Root,Program.Version) is { } prior)
         {
             var rollback=Ui.Style(new Button{Content="回退至 "+prior.Info.From.Split('+')[0],HorizontalAlignment=HorizontalAlignment.Left,
                 Margin=new(0,5,0,3),ToolTip="核对上次更新备份，保留本机数据"},"Quiet");

@@ -15,7 +15,7 @@ internal sealed class StudioProcess : IDisposable
     private readonly SafeFileHandle job;
     internal Process Child { get; }
     private int disposed;
-    internal StudioProcess(string executable, string folder, IEnumerable<string> arguments, bool pipe = false)
+    internal StudioProcess(string executable, string folder, IEnumerable<string> arguments, bool pipe = false,string? editorWorkspace=null)
     {
         var info = new ProcessStartInfo(executable)
         {
@@ -32,6 +32,7 @@ internal sealed class StudioProcess : IDisposable
             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "HOMEDRIVE", "HOMEPATH", "LANG"
         };
         foreach (var name in info.Environment.Keys.Where(x => !allowed.Contains(x)).ToArray()) info.Environment.Remove(name);
+        if(editorWorkspace!=null)info.Environment["BETTERUGC_MCP_WORKSPACE"]=editorWorkspace;
         info.Environment["RUST_LOG"] = "info";
         info.Environment["NO_COLOR"] = "1";
         job = CreateJobObjectW(0, null);

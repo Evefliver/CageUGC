@@ -20,6 +20,9 @@ internal sealed class SimulatorWindow : IDisposable
     private readonly SimulatorServer server;
     private bool disposed,allowClose,checking;
     private long next;
+    private readonly SemaphoreSlim capturing=new(1,1);
+    private (int Width,int Height) frameSize;
+    private readonly string sourceId=Guid.NewGuid().ToString("N");
     private static readonly JsonSerializerOptions Detail=new(JsonSerializerDefaults.Web){MaxDepth=96};
     private const string Adapter="""
         (() => {
@@ -51,6 +54,8 @@ internal sealed class SimulatorWindow : IDisposable
         """;
 
     internal static SimulatorWindow? Current {get;private set;}
+    internal Window Shell=>shell;
+    internal IntPtr BrowserHandle=>view.Handle;
     internal static bool Running=>Current is {disposed:false};
     internal string WindowId=>new WindowInteropHelper(shell).Handle.ToInt64().ToString("X");
     internal string Version=>server.Version.Label;
@@ -72,11 +77,51 @@ internal sealed class SimulatorWindow : IDisposable
         DockPanel.SetDock(close,Dock.Right);
         note.Margin=new(0,0,8,0);note.VerticalAlignment=VerticalAlignment.Center;
         note.TextTrimming=TextTrimming.CharacterEllipsis;
-        header.Children.Add(title);header.Children.Add(close);header.Children.Add(note);
+        var clear=new Button{Content="清除标记",Padding=new(12,5,12,5),Margin=new(0,0,8,0),
+            ToolTip="按 Alt 拖动圈选。标记不写入工程。"};
+        clear.Click+=async (_,_)=>{
+            if(!loaded.Task.IsCompletedSuccessfully)return;
+            try{await Core().ExecuteScriptAsync("window.cageInk('clear')");}
+            catch(Exception){note.Text="未能清除标记，请检查模拟器。";}
+        };
+        DockPanel.SetDock(clear,Dock.Right);
+        var build=new Button{Content="生成试玩包",Padding=new(12,5,12,5),Margin=new(0,0,8,0),
+            ToolTip="用当前工程副本生成独立的超限关卡，不会提交到游戏"};
+        DockPanel.SetDock(build,Dock.Right);
+        build.Click+=async (_,_)=>{
+            if(!loaded.Task.IsCompletedSuccessfully||!server.Alive||StudioGuard.Active)return;
+            build.IsEnabled=false;
+            try
+            {
+                if(string.IsNullOrEmpty(BetterBridge.Current()?.Folder))
+                {
+                    if(!Ui.Confirm(shell,"绑定离线编辑器","生成独立关卡需要本机的离线编辑器。请选择可信的 BetterUGC.exe 或 EditorInputDesk.exe。","选择程序","取消"))return;
+                    BetterBridge.Select(shell);
+                    if(string.IsNullOrEmpty(BetterBridge.Current()?.Folder))return;
+                }
+                using var limit=new CancellationTokenSource(TimeSpan.FromSeconds(120));
+                var rev=Mcp.Num(await State(limit.Token),"version")??throw Problem("请先检查工程状态。");
+                note.Text="正在转换独立工程并核对脚本…";
+                var result=await StudioTransfer.Package(this,rev,limit.Token);
+                var json=JsonSerializer.Deserialize<JsonElement>(result.Text);
+                var r=json.GetProperty("receipt").Deserialize<StudioTransfer.Receipt>(Store.Wire)!;
+                note.Text="已生成 "+r.Name+".gil";
+                string details=$"已生成 {r.Name}.gil · 控件 {r.Controls} 个 · 提示 {r.Warnings} 条。"+
+                    (r.AddedRootScript?"无脚本工程只在转换副本中补了空入口。":"")+
+                    "\n\n在原神「我的奇域 → 本地存档」中导入 .gil。核对新关卡名称后再试玩。程序没有上传或发布。";
+                if(r.Warnings>0)details+="\n\n请先查看目录中的 conversion.json。";
+                if(Ui.Confirm(shell,"独立测试关已生成",details,"打开目录","完成"))
+                    StudioUi.OpenFolder(Path.GetDirectoryName(StudioTransfer.PathOf(r))!);
+            }
+            catch(Exception ex){if(!disposed){note.Text="生成未完成";Ui.Alert(shell,"生成试玩包",ex.Message,AlertKind.Warning);}}
+            finally{build.IsEnabled=true;}
+        };
+        header.Children.Add(title);header.Children.Add(close);header.Children.Add(clear);header.Children.Add(build);header.Children.Add(note);
         page.Children.Add(header);page.Children.Add(view);shell.Content=page;
         shell.Closed+=(_,_)=>Dispose();
         shell.Closing+=async (_,e)=>
         {
+            if(!allowClose && StudioGuard.Active){e.Cancel=true;return;}
             if(allowClose||disposed||!loaded.Task.IsCompletedSuccessfully)return;
             e.Cancel=true;
             if(checking)return;
@@ -151,6 +196,7 @@ internal sealed class SimulatorWindow : IDisposable
         {
             win=new(server);Current=win;
             win.view.CreationProperties=Properties("editor");
+            win.shell.WindowState=WindowState.Maximized;
             win.shell.Show();
             await win.view.EnsureCoreWebView2Async().WaitAsync(stop);
             var core=win.view.CoreWebView2;
@@ -171,6 +217,7 @@ internal sealed class SimulatorWindow : IDisposable
                 if(watch.ElapsedMilliseconds>9000)throw Problem("模拟器没有注册编辑接口，请检查兼容版本或回退。");
                 await Task.Delay(100,stop);
             }
+            await win.InstallInk(stop);
             win.loaded.TrySetResult();
             win.note.Text="本地编辑 · "+win.Version+"   保存时使用工程目录内的相对文件名";
             return win;
@@ -201,7 +248,7 @@ internal sealed class SimulatorWindow : IDisposable
               buttons[0].click(); return true;
             })()
             """).WaitAsync(stop);
-        if(sent!="true")throw Problem("编辑器当前不能直接试玩，请在分身中检查页面。");
+        if(sent!="true")throw Problem("编辑器当前不能直接试玩，请在模拟器中检查页面。");
         var time=Stopwatch.StartNew();
         do
         {
@@ -212,7 +259,7 @@ internal sealed class SimulatorWindow : IDisposable
                 if(Mcp.Flag(r,"running")==true&&string.IsNullOrWhiteSpace(Mcp.Str(r,"mountError")))return;
             }
         }while(time.ElapsedMilliseconds<7000);
-        throw Problem("未能确认试玩已启动，请在分身中检查日志和控件模板。");
+        throw Problem("未能确认试玩已启动，请在模拟器中检查日志和控件模板。");
     }
     internal void Focus()
     {
@@ -231,23 +278,110 @@ internal sealed class SimulatorWindow : IDisposable
     {
         if(disposed)return;
         disposed=true;
-        if(Current==this)Current=null;
+        if(Current==this){StudioGuard.Stop();Current=null;}
         loaded.TrySetCanceled();
         try {view.Dispose();} finally {server.Dispose();}
     }
     private CoreWebView2 Core()=>!disposed&&server.Alive&&loaded.Task.IsCompletedSuccessfully?view.CoreWebView2:
         throw Problem("模拟器尚未就绪。");
 
+    private async Task InstallInk(CancellationToken stop)
+    {
+        var ok=await view.CoreWebView2.ExecuteScriptAsync("""
+            (()=>{
+              if(window.cageInk)return true;
+              const svg='http://www.w3.org/2000/svg';
+              const layer=document.createElementNS(svg,'svg');
+              layer.style.cssText='position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2147483646;overflow:hidden';
+              layer.setAttribute('aria-hidden','true');
+              document.body.append(layer);
+              let marks=[], start=null;
+              function draw(){
+                layer.replaceChildren();
+                for(const [kind,x,y,u,v] of marks){
+                  const a=x*innerWidth,b=y*innerHeight,c=u*innerWidth,d=v*innerHeight;
+                  function add(tag,attrs){
+                    const s=document.createElementNS(svg,tag);
+                    for(const key in attrs)s.setAttribute(key,attrs[key]);
+                    s.style.cssText='fill:none;stroke:#ff503b;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 1px 1px #0009) drop-shadow(0 0 1px white);pointer-events:none';
+                    layer.append(s);
+                  }
+                  if(kind==='arrow'){
+                    const t=Math.atan2(d-b,c-a);
+                    add('path',{d:'M'+a+' '+b+' L'+c+' '+d+' m'+(-14*Math.cos(t-.5))+' '+(-14*Math.sin(t-.5))+' L'+c+' '+d+' l'+(-14*Math.cos(t+.5))+' '+(-14*Math.sin(t+.5))});
+                  }else if(kind==='point'||Math.hypot(a-c,b-d)<5){
+                    add('circle',{cx:a,cy:b,r:13});add('circle',{cx:a,cy:b,r:2});
+                  }else add('ellipse',{cx:(a+c)/2,cy:(b+d)/2,rx:Math.max(4,Math.abs(c-a)/2),ry:Math.max(4,Math.abs(d-b)/2)});
+                }
+              }
+              window.cageInk=(kind,...coords)=>{
+                if(kind==='clear')marks=[];
+                else if(kind==='undo')marks.pop();
+                else if(kind!=='status'){marks.push([kind,...coords]);if(marks.length>64)marks.shift();}
+                if(kind!=='status')draw();
+                return marks.length;
+              };
+              addEventListener('resize',draw);
+              addEventListener('pointerdown',e=>{
+                if(e.altKey&&e.button===0){start=[e.clientX/innerWidth,e.clientY/innerHeight];e.preventDefault();e.stopImmediatePropagation();}
+              },true);
+              addEventListener('pointerup',e=>{
+                if(!start)return;
+                window.cageInk('circle',...start,e.clientX/innerWidth,e.clientY/innerHeight);
+                start=null;e.preventDefault();e.stopImmediatePropagation();
+              },true);
+              addEventListener('blur',()=>start=null);
+              return true;
+            })()
+            """).WaitAsync(stop);
+        if(ok!="true")throw Problem("无法初始化模拟器指示层。");
+    }
+
+    internal static double[] Coordinates(int w,int h,int x,int y,int endX,int endY)
+    {
+        if(w<1||h<1||x<0||x>=w||y<0||y>=h||endX<0||endX>=w||endY<0||endY>=h)throw Problem("请使用当前原图范围内的像素坐标。");
+        return [(x+.5)/w,(y+.5)/h,(endX+.5)/w,(endY+.5)/h];
+    }
+
+    internal async Task<ToolResult> Ink(JsonElement a,CancellationToken stop)
+    {
+        string? kind=Mcp.Str(a,"kind");
+        if(kind is not ("circle" or "point" or "arrow" or "undo" or "clear" or "status") ||
+           Mcp.Str(a,"source")!=sourceId || Mcp.Num(a,"width")!=frameSize.Width || Mcp.Num(a,"height")!=frameSize.Height)
+            throw Problem("源窗口或尺寸已变化，请刷新画面后再标记。");
+        int x=Mcp.Num(a,"x")??0,y=Mcp.Num(a,"y")??0;
+        var coords=Coordinates(frameSize.Width,frameSize.Height,x,y,Mcp.Num(a,"endX")??x,Mcp.Num(a,"endY")??y);
+        var value=await Core().ExecuteScriptAsync($"window.cageInk('{kind}',...{JsonSerializer.Serialize(coords)})").WaitAsync(stop);
+        if(!int.TryParse(value,out var count))throw Problem("模拟器画面已变化，请重新打开。");
+        return ToolResult.From(new{ok=true,marks=count,source=sourceId});
+    }
+
     internal async Task<ToolResult> Frame(bool lossless,CancellationToken stop)
     {
-        if(shell.WindowState==WindowState.Minimized)throw Problem("模拟器窗口已最小化，点击「显示分身窗口」恢复。");
+        await capturing.WaitAsync(stop);
+        try{return await ReadFrame(lossless,stop);}
+        finally{capturing.Release();}
+    }
+    private async Task<ToolResult> ReadFrame(bool lossless,CancellationToken stop)
+    {
+        // CapturePreviewAsync is independent of desktop visibility. A minimized
+        // window can still produce fresh frames, including changes to the ink layer.
         using var buffer=new MemoryStream();
-        await Core().CapturePreviewAsync(lossless?CoreWebView2CapturePreviewImageFormat.Png:CoreWebView2CapturePreviewImageFormat.Jpeg,buffer)
-            .WaitAsync(stop);
-        if(buffer.Length is <64 or >9*1024*1024)throw Problem("模拟器画面不可用或过大。");
+        try
+        {
+            await Core().CapturePreviewAsync(lossless?CoreWebView2CapturePreviewImageFormat.Png:CoreWebView2CapturePreviewImageFormat.Jpeg,buffer)
+                .WaitAsync(stop);
+            if(buffer.Length is <64 or >9*1024*1024)throw Problem("模拟器画面不可用或过大。");
+        }
+        catch(Exception e) when(!stop.IsCancellationRequested && shell.WindowState==WindowState.Minimized &&
+            e is System.Runtime.InteropServices.COMException or InvalidOperationException or CageException or IOException)
+        {
+            throw new CageException("CG587","当前设备未能在后台取到新画面。点「回到编辑器」恢复源窗口，再切回预览。",e);
+        }
         buffer.Position=0;
         using var frame=System.Drawing.Image.FromStream(buffer,false,false);
-        return ToolResult.From(new{window=WindowId,version=Version,width=frame.Width,height=frame.Height,
+        frameSize=(frame.Width,frame.Height);
+        return ToolResult.From(new{window=WindowId,source=sourceId,minimized=shell.WindowState==WindowState.Minimized,format=lossless?"png":"jpeg",version=Version,width=frame.Width,height=frame.Height,
             sequence=++next},Convert.ToBase64String(buffer.GetBuffer(),0,(int)buffer.Length));
     }
     internal static bool Dirty(JsonElement state)=>Mcp.Flag(state,"hasDraft")==true ||

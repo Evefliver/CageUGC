@@ -59,6 +59,20 @@ internal static class AnnouncementTests
                         await Task.Delay(270);
                         Check(viewer.AnnouncementPopup.IsOpen,"manual reopening");
                         viewer.AnnouncementPopup.IsOpen=false;
+                        viewer.TourButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        for(int step=1;step<=8;step++)
+                        {
+                            await Task.Delay(230);
+                            var tour=viewer.TourPopup;
+                            Check(tour?.IsOpen==true,"lesson "+step);
+                            var root=(System.Windows.Controls.Border)tour!.Child;
+                            if(step==1)CodeDeskTests.Capture(root,Path.Combine(output,"lesson.png"));
+                            var children=((System.Windows.Controls.StackPanel)root.Child).Children;
+                            var actions=(System.Windows.Controls.WrapPanel)children[children.Count-1];
+                            var next=(System.Windows.Controls.Button)actions.Children[actions.Children.Count-1];
+                            next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Button.ClickEvent));
+                        }
+                        Check(viewer.TourPopup==null,"tour closed");
                         viewer.Close();
                         string result=JsonSerializer.Serialize(new{version=CageUGC.Program.Version,count=tests.Count,checks=tests},Store.Json);
                         File.WriteAllText(Path.Combine(output,"result.json"),result);

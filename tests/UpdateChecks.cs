@@ -90,7 +90,7 @@ internal static class UpdateChecks
         Check(list.Any(x=>x.Stage.Contains("还原")),"rollback progress");
         var state=new StudioInstall(new("123","1.0.0","1.0.0",false),Automatic:true,Checked:DateTimeOffset.UtcNow.AddMinutes(-35));
         Check(!SimulatorPackages.Due(state)&&SimulatorPackages.Due(state with{Failed=true})&&!SimulatorPackages.Due(state with{Automatic=false,Failed=true}),"separate retry interval for failed checks");
-        var release=new ReleaseUpdate.Release(new Version(1,2,1),"CageUGC-1.2.1-win-x64",url,new Uri("https://example.invalid/hash"));
+        var release=new ReleaseUpdate.Release(new Version(1,3,0),"CageUGC-1.3.0-win-x64",url,new Uri("https://example.invalid/hash"));
         using var mismatch=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=req.RequestUri==url?new ByteArrayContent([0,1,2]):
             new StringContent(new string('0',64)+"  "+release.Package+".zip")}));
         try{await ReleaseUpdate.Stage(release,default,meter,mismatch);throw new Exception("hash not checked");}
@@ -103,13 +103,62 @@ internal static class UpdateChecks
         Output(root,list);
     }
 
+    internal static async Task Modules(string root,string folder)
+    {
+        Verify(root);
+        var list=new List<UpdateStep>();
+        var meter=new Meter(list.Add);
+        string package="CageUGC-1.3.0-win-x64";
+        var release=new ReleaseUpdate.Release(new Version(1,3,0),package,new Uri("https://example.invalid/"+package+".zip"),
+            new Uri("https://example.invalid/hash"),true);
+        var requested=new List<string>();
+        bool bad=false;
+        using var http=new HttpClient(new Net(req=>{
+            string file=Path.GetFileName(req.RequestUri!.AbsolutePath);
+            requested.Add(file);
+            return new(HttpStatusCode.OK){Content=bad&&file.EndsWith(".zip")?new ByteArrayContent([0,1,2]):
+                new StreamContent(File.OpenRead(Path.Combine(folder,file)))};
+        }));
+        var dir=Path.Combine(root,package);
+        Directory.CreateDirectory(Path.Combine(dir,"Data"));
+        string settings=Path.Combine(dir,"Data","settings.json");
+        File.WriteAllText(settings,"unchanged");
+        var first=await ModuleUpdate.Stage(http,release,dir,meter,default);
+        Check(requested.Count(s=>s.EndsWith(".zip"))==5,"all five modules assemble from scratch");
+        ReleaseUpdate.Probe(first,CageUGC.Program.Version);
+        Check(true,"module payload starts");
+        foreach(var item in Directory.EnumerateFiles(first,"*",SearchOption.AllDirectories))
+        {
+            string dest=Path.Combine(dir,Path.GetRelativePath(first,item));
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            File.Copy(item,dest);
+        }
+        var changed=Path.Combine(dir,"Modules","Compute","CageUGC.Compute.dll");
+        var expected=Hash(changed);
+        File.WriteAllText(changed,"old");
+        bad=true;
+        try{await ModuleUpdate.Stage(http,release,dir,meter,default);throw new Exception("bad archive accepted");}
+        catch(IOException){Check(File.ReadAllText(changed)=="old","corrupt module rejected before live changes");}
+        bad=false;requested.Clear();
+        var payload=await ModuleUpdate.Stage(http,release,dir,meter,default);
+        Check(requested.Where(f=>f.EndsWith(".zip")).SequenceEqual(new[]{package+".Core.zip"}),"reuse four, fetch only Core");
+        var job=Path.GetDirectoryName(payload)!;
+        var plan=UpdateTransaction.Plan(payload,dir);
+        Check(plan.Count(x=>x.Before!=x.After)==1,"replace only one changed file");
+        UpdateTransaction.Apply(plan,payload,dir,Path.Combine(job,"backup"),false,meter,()=>ReleaseUpdate.Probe(dir,CageUGC.Program.Version));
+        Check(Hash(changed)==expected && File.ReadAllText(settings)=="unchanged","verified result and preserved Data");
+        UpdateTransaction.Apply(plan,Path.Combine(job,"backup"),dir,Path.Combine(job,"undo"),true,meter);
+        Check(File.ReadAllText(changed)=="old","module rollback");
+        Output(root,list);
+    }
+
     internal static async Task Package(string root,string old,string archive)
     {
         Verify(root);
         var list=new List<UpdateStep>();
         var meter=new Meter(list.Add);
         var priorPackage=Path.GetFileNameWithoutExtension(old);
-        if(priorPackage is not ("CageUGC-1.1.0-win-x64" or "CageUGC-1.2.0-win-x64"))
+        if(priorPackage is not ("CageUGC-1.1.0-win-x64" or "CageUGC-1.2.0-win-x64" or "CageUGC-1.2.1-win-x64"))
             throw new ArgumentException("Expected an official 1.1.0 or 1.2.0 package.");
         string app=Path.Combine(root,priorPackage);
         Check(Hash(old)==File.ReadAllText(old+".sha256").Split(' ')[0].Trim(),"original checksum");
@@ -118,7 +167,7 @@ internal static class UpdateChecks
         var original=Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories).ToDictionary(f=>Path.GetRelativePath(app,f),Hash);
         string from=UpdateTransaction.Build(app);
         Check(priorPackage=="CageUGC-"+from.Split('+')[0]+"-win-x64","actual prior install "+from);
-        var release=new ReleaseUpdate.Release(new Version(1,2,1),"CageUGC-1.2.1-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
+        var release=new ReleaseUpdate.Release(new Version(1,3,0),"CageUGC-1.3.0-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
         using var transport=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(
             req.RequestUri==release.Zip?archive:archive+".sha256"))}));
         var payload=await ReleaseUpdate.Stage(release,default,meter,transport);
@@ -148,6 +197,16 @@ internal static class UpdateChecks
         var suggestion=GameLocation.Resolve(upgraded.Game);
         Check(suggestion.Warning!=null&&suggestion.Game==Path.Combine(player,"YuanShen.exe"),"inherited launcher prompts before game start");
         var backup=UpdateTransaction.Read(app,expected)??throw new Exception("no recovery");
+        if(from.StartsWith("1.2.1+"))
+        {
+            Check(!File.Exists(Path.Combine(app,"hostfxr.dll")) && File.Exists(Path.Combine(app,"Runtime","hostfxr.dll")),
+                "old runtime retired");
+            string restoredPath=Path.Combine(app,"hostfxr.dll");
+            File.WriteAllText(restoredPath,"local");
+            try{UpdateTransaction.CheckRestore(backup,app,meter,default);throw new Exception("occupied target ignored");}
+            catch(IOException){checks.Add("protect files created after migration");}
+            File.Delete(restoredPath);
+        }
         string readme=Path.Combine(app,"README.md");
         byte[] prior=File.ReadAllBytes(readme);
         File.AppendAllText(readme,"local edit");

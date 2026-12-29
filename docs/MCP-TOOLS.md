@@ -1,6 +1,27 @@
-# CageUGC 1.2.1 MCP 工具目录
+# CageUGC 1.3.0 MCP 工具目录
 
-完整模式 78 项，千星模式 45 项，精简模式 26 项。工具参数以当前连接的 tools/list 为准。边看边做优先 cage_live。连接、调度和扩展配置可先调用 cage_doctor。
+完整模式 83 项，千星模式 49 项，精简模式 27 项。工具参数以当前连接的 tools/list 为准。边看边做优先 cage_live。连接、调度和扩展配置可先调用 cage_doctor。
+
+## 预览和本机接入
+
+| 工具 | 用法 |
+| --- | --- |
+| `cage_studio` | 主桌面创作。用 `begin` 申请授权，经用户确认后，在同一连接中用 `step` 执行编辑操作。`handoff` 交还窗口，`release` 终止控制。请查 `topic=studio_handoff`。 |
+| `cage_simulator_view` | 用 `open` 打开独立窗口。等 `status` 返回 `ready=true`，再用 `frame` 取无损 PNG。用原图坐标和同帧的 `source`、`width`、`height` 提交 `point`、`circle` 或 `arrow`。撤销和清空也要核对来源。 |
+| `cage_maintenance` | `status` 查权限和当前版本，`check_update` 查更新方式。`export` 经用户确认在本机生成诊断包。`admin_game` 只打开确认入口。 |
+| `cage_auto_mas` | 仅完整模式。用 `queues` 查本机队列。启动本机程序、运行一次或停止队列须经用户确认。 |
+| `cage_betterugc` | 以普通权限运行。通过“扩展”绑定本机操控台或离线编辑器。用 `tools` 和 `schema` 检查可用查询，再用 `query` 提交工具名和参数。 |
+
+有确认编号时，用同一连接调用 `cage_doctor`，传入 `action=approval` 和 `ticket`。拿到编号仅表示已提交。
+
+外部应用须单独取得 `editor` 授权。向本机 API 的 `/v1/tools/cage_betterugc` 发送带客户端授权的 POST 请求，例如 `{"action":"query","tool":"list_maps","options":{"limit":10}}`。外部 API 仅支持读取，不能绑定、导入或保存工程。工程列表可能包含本机路径。
+
+## 生成测试关和官方试玩
+
+1. 本机使用 `cage_studio` 的 `step`，把模拟器操作放入 `options`。分身直接使用 `cage_simulator`。先 `inspect`，再传 `action=package` 和最新数字 `revision`。核对 `receipt`、`notes` 和 `check`。只在需要导入游戏时生成包。
+2. 本机创作完成后调用 `handoff`。传 `play=true` 打开内嵌试玩。控制权属于当前连接。空闲 90 秒、客户端退出或用户接管时自动解锁。出错后主动调用 `release`。
+3. 确认独立测试范围和授权后，在分身用 `cage_genshin_open` 进入 `my_qiyu`。用 `cage_qx` 的 `importLevel`，传入原神窗口、生成记录中的 `job`、`sha256` 和 `allowImport=true`。转换有警告时，先说明内容，经确认才传 `acceptWarnings=true`。
+4. 核对新卡片。用 `cage_genshin_open` 传 `page=editor`、`window` 和 `archiveName`。核实 `verifiedArchive` 后，只有取得临时上传授权才能使用 `cage_qx` 的 `playtest` 和 `allowTrialUpload=true`。识别失败先观察，禁止重复提交。成功进入试玩还需验证控件是否显示、行为是否符合预期。
 
 ## 操作主题
 
@@ -257,6 +278,8 @@ preset 可选 editor 千星小字、playtest 日常试玩、compact 省资源、
 
 ### 诊断 · cage_diagnostics
 
+`elevated` 表示处理本次请求的进程权限。用 `cage_connection(action=status)` 的 `viewerElevated` 查看主窗口权限。两者可以不同。遇到 CG111，请重新复制 MCP 配置。管理员重试需要用户核对游戏路径。诊断包由用户在主窗口导出，MCP 不会自动上传。
+
 只读检查当前处理请求的会话、设置可读性、组件路径、版本、数据目录和研究脚本依赖。ocrAvailable 检查系统 OCR 辅助程序是否存在，不能据此判断识别效果。结果可能含本机路径。
 
 ### 活动日志 · cage_logs
@@ -351,7 +374,7 @@ status 查模式、在线成员、规则、申请和租约。单 AI 无需申请
 
 ## 历史资料 · 0.6.0
 
-以下内容只保留早期记录。当前工具参数与数量请以上面的 1.2.1 目录为准。
+以下内容只保留早期记录。当前工具参数与数量请以上面的 1.3.0 目录为准。
 
 - 所有工具统一 `cage_` 前缀，按领域使用 `cage_<领域>_<对象>_<动作>`。
 - 游戏页面工具使用域前缀：`cage_genshin_*`（原神/千星奇域）与 `cage_miliastra_*`（千星奇域离线编辑器，旧名 BetterUGC 离线编辑器）。

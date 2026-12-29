@@ -17,7 +17,7 @@ internal static class SplatJob
 {
     internal const string Commit="72d704c673d28f2f451893669b90ff1637915185";
     private static readonly SemaphoreSlim Gpu=new(1,1);
-    private static string EngineFolder=>Path.Combine(AppContext.BaseDirectory,"components","mw_splat");
+    private static string EngineFolder=>Path.Combine(AppPaths.Modules,"Graphics");
     internal static bool Available=>File.Exists(Path.Combine(EngineFolder,"learn.exe"));
     private static CageException Bad(string text)=>new("CG584",text);
     internal static string Engine(string file)

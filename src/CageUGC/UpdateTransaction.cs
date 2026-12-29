@@ -4,11 +4,11 @@ using System.Text.Json;
 
 namespace CageUGC;
 
-// Package contents and local data never share an update plan. Files absent
-// from the package (including user additions) are never enumerated as targets.
+// Only package files and digest-matched files from the published flat layout
+// participate. A null After retires the old file into the rollback backup.
 internal static class UpdateTransaction
 {
-    internal sealed record Entry(string Path,string? Before,string After);
+    internal sealed record Entry(string Path,string? Before,string? After);
     internal sealed record Receipt(string Job,string From,string To,string Manifest);
     internal sealed record Recovery(Receipt Info,string Payload,Entry[] Entries);
     private static string Index(string root)=>Path.Combine(root,"Data","Updates","rollback.json");
@@ -27,7 +27,7 @@ internal static class UpdateTransaction
             {Thread.Sleep((attempt+1)*110);}
         }
     }
-    private static string Checked(string folder,string name)
+    internal static string Checked(string folder,string name)
     {
         ReleaseUpdate.ValidateRelative(name);
         string root=Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
@@ -101,8 +101,7 @@ internal static class UpdateTransaction
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
                 if(wanted==null)
                 {
-                    // A file introduced by this release is retained in the
-                    // undo directory, but only after its digest matched.
+                    // Retire a verified legacy file or undo a newly installed file.
                     Retry(()=>File.Move(target,previous));
                     written.Push((target,previous));
                 }
@@ -158,10 +157,29 @@ internal static class UpdateTransaction
         }
     }
 
+    private static readonly Lazy<Dictionary<string,string>> Legacy = new(() =>
+    {
+        using var stream=typeof(UpdateTransaction).Assembly.GetManifestResourceStream("CageUGC.Legacy.json")!;
+        return JsonSerializer.Deserialize<Dictionary<string,string>>(stream,Store.Wire)!;
+    });
+    private static Entry[] Migrate(string root,string from,Entry[] plan)
+    {
+        if(!from.StartsWith("1.2.1+",StringComparison.Ordinal) || !plan.Any(x=>x.Path=="Runtime/CageUGC.dll"))return plan;
+        var paths=plan.Select(x=>x.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var retired=new List<Entry>();
+        foreach(var (file,hash) in Legacy.Value)
+        {
+            if(paths.Contains(file))continue;
+            var source=Checked(root,file);
+            if(File.Exists(source) && Digest(source)==hash)retired.Add(new(file,hash,null));
+        }
+        return [..retired,..plan];
+    }
+
     internal static void Install(string root,string job,string from,string to,IProgress<UpdateStep>? progress,Action verify)
     {
         string payload=Path.Combine(job,"app");
-        var plan=Plan(payload,root,progress);
+        var plan=Migrate(root,from,Plan(payload,root,progress));
         var manifest=Path.Combine(job,"files.json");
         using(var stream=File.Open(manifest,FileMode.CreateNew,FileAccess.Write,FileShare.None))JsonSerializer.Serialize(stream,plan,Store.Wire);
         var record=new Receipt(Path.GetFileName(job),from,to,Digest(manifest));
@@ -186,7 +204,8 @@ internal static class UpdateTransaction
             string file=Checked(job,"files.json");
             if(!File.Exists(file)||new FileInfo(file).Length>6L*1024*1024||Digest(file)!=value.Manifest)return null;
             var entries=JsonSerializer.Deserialize<Entry[]>(File.ReadAllBytes(file),Store.Wire);
-            if(entries is not {Length:>0 and <=4000}||entries.Any(x=>x==null||string.IsNullOrEmpty(x.Path)||x.After is not {Length:64}||
+            if(entries is not {Length:>0 and <=4000}||entries.Any(x=>x==null||string.IsNullOrEmpty(x.Path)||x.After is {Length:not 64}||
+                (x.After==null && (!Legacy.Value.TryGetValue(x.Path,out var hash)||x.Before!=hash))||
                 x.Before is {Length:not 64})||!entries.Any(x=>x.Path=="CageUGC.exe"&&x.Before!=null)||
                 entries.Select(x=>x.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=entries.Length)return null;
             return new(value,Path.Combine(job,"app"),entries);
@@ -197,9 +216,17 @@ internal static class UpdateTransaction
     {
         string backup=Path.Combine(Path.GetDirectoryName(recovery.Payload)!,"backup");
         var installed=Plan(recovery.Payload,root,progress,stop);
-        if(installed.Length!=recovery.Entries.Length)throw new IOException("更新程序目录已变化，不能直接回退。");
+        var remaining=recovery.Entries.Where(x=>x.After!=null).ToArray();
+        foreach(var item in recovery.Entries.Where(x=>x.After==null))
+        {
+            stop.ThrowIfCancellationRequested();
+            var path=Checked(root,item.Path);
+            if(File.Exists(path)||Directory.Exists(path)||Digest(Checked(backup,item.Path))!=item.Before)
+                throw new IOException("旧版文件位置已占用或备份发生变化，无法安全回退。");
+        }
+        if(installed.Length!=remaining.Length)throw new IOException("更新程序目录已变化，不能直接回退。");
         int n=0;
-        foreach(var (old,now) in recovery.Entries.Zip(installed))
+        foreach(var (old,now) in remaining.Zip(installed))
         {
             stop.ThrowIfCancellationRequested();
             if(old.Path!=now.Path||old.After!=now.After||old.After!=now.Before)

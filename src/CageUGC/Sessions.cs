@@ -121,9 +121,9 @@ internal static class Sessions
         task.Settings.StopIfGoingOnBatteries = false;
         task.Settings.ExecutionTimeLimit = "PT0S";
         dynamic action = task.Actions.Create(0);
-        action.Path = Path.Combine(AppContext.BaseDirectory, "CageUGC.exe");
+        action.Path = Path.Combine(AppPaths.Root, "CageUGC.exe");
         action.Arguments = $"--workspace {session} {Current}" + (quietStartup ? " --quiet-startup" : "");
-        action.WorkingDirectory = AppContext.BaseDirectory;
+        action.WorkingDirectory = AppPaths.Root;
         string name = "CageUGC-Workspace-" + Guid.NewGuid().ToString("N");
         dynamic registered = folder.RegisterTaskDefinition(name, task, 2, identity.Name, null, 3, null);
         try

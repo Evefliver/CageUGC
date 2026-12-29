@@ -7,7 +7,9 @@ namespace CageUGC;
 internal static class SetupCoach
 {
     internal const string Team="cage_team_setup",Ai="cage_ai_sessions",Extensions="cage_extension_setup",Doctor="cage_doctor";
-    internal static bool Handles(string name)=>name is Team or Ai or Extensions or Doctor;
+    internal const string Studio="cage_studio";
+    internal const string Lens="cage_simulator_view",Maintenance="cage_maintenance",Mas="cage_auto_mas",Editor="cage_betterugc";
+    internal static bool Handles(string name)=>name is Studio or Team or Ai or Extensions or Doctor or Lens or Maintenance or Mas or Editor;
     internal const string ManualSteps="能直接用工具完成的步骤由你执行，完成后回读核实。遇到界面步骤，先说清要操作哪个窗口、会发生什么。已有电脑操作授权时可代为导航、填非敏感内容、粘贴本机配置。没有此能力就只教用户眼前这一步。登录、验证码、信任决定和授权确认交给用户本人，不向聊天索取凭据，不读取或回显密钥。";
     internal const string Help="用户要配置协作、会话或扩展时，先调 cage_doctor 按 scope 查现状，再用对应 setup 工具或 cage_ai_sessions。需要示例用 cage_tool_catalog 查 team_setup、ai_sessions、extension_setup、doctor。";
     internal const string Profiles="在目标 AI 客户端的 MCP 设置中粘贴本机复制的配置，每个角色使用独立连接。重新连接后查 cage_team 的 status 验证在线成员。多 AI 成员还要申请租约。不要把配置粘到聊天。";

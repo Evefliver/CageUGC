@@ -5,6 +5,32 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if(args is ["--test-workspace",var targetSession] && int.TryParse(targetSession,out var activeChild))
+{
+    if(!File.Exists(Path.Combine(Store.Root,"studio-test.flag")))throw new Exception("Only an isolated test install.");
+    Sessions.StartWorkspace(activeChild,true);return;
+}
+if(args is ["--studio-transfer",var projectFile,var editorFile])
+{
+    await StudioTransferTests.Run(projectFile,editorFile);return;
+}
+if(args is ["--lens-minimized"])
+{
+    await LensMinimizedTests.Run();return;
+}
+if(args is ["--editor-bridge",var bindingFile])
+{
+    await StudioBridgeChecks.Read(bindingFile);return;
+}
+if(args is ["--modules",var moduleRoot,var modulesFolder])
+{
+    await UpdateChecks.Modules(Path.GetFullPath(moduleRoot),Path.GetFullPath(modulesFolder));return;
+}
+if(args is ["--compute-bench"])
+{
+    Console.WriteLine(JsonSerializer.Serialize(ComputeChecks.Run(),Store.Json));
+    return;
+}
 if(args is ["--game-launch-ui",var gameUiFolder])
 {
     await GameLaunchUiTests.Run(Path.GetFullPath(gameUiFolder));
@@ -168,14 +194,16 @@ Check(AutomationJournal.PreviewWorthy("cage_input", previewArgs) &&
       !AutomationJournal.PreviewWorthy("cage_ui", JsonSerializer.SerializeToElement(new { action = "observe" }, Store.Wire)),
     "auto-minimize signal is limited to mutating operations");
 
-Check(McpCatalog.Entries.Length == 78 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 78 &&
-      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 78 canonical entries with titles/purposes");
+Check(McpCatalog.Entries.Length == 83 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 83 &&
+      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 83 canonical entries with titles/purposes");
 await GestureTests.Run(Check, Reject);
 await ControlTests.Run(Check, Reject);
 await StudioTests.Run(Check, Reject);
 SimulatorTests.Run(Check, Reject);
 await StudioFeatureTests.Run(Check, Reject);
 ReleaseUpdateTests.Run(Check);
+ModernChecks.Run(Check);
+StudioBridgeChecks.Core(Check);
 await GameLaunchTests.Run(Check, Reject);
 var sessionSnapshot = JsonSerializer.SerializeToElement(new { active=true, lease=new {worker="a"}, pending=new[]{new {worker="b"}}, actors=new[]{new {id="c"}} });
 Check(CodeDeskPage.LeaseStatus(sessionSnapshot,"a")=="持有中" && CodeDeskPage.LeaseStatus(sessionSnapshot,"b")=="排队中" &&
@@ -186,8 +214,8 @@ Check(McpCatalog.ResolveAlias("ugc_assets") == "cage_ugc_assets" && McpCatalog.R
 var toolCatalogResult = await Mcp.Call(JsonSerializer.SerializeToElement(new { name = "cage_tool_catalog", arguments = new { } }, Store.Wire),
     new Settings(), false, null, CancellationToken.None);
 Check(toolCatalogResult.Text.Contains("cage_genshin_open") && toolCatalogResult.Text.Contains("cage_miliastra_open") &&
-      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":78"),
-    "cage_tool_catalog exposes all 78 tools with usage");
+      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":83"),
+    "cage_tool_catalog exposes all 83 tools with usage");
 
 // Clone sound remains memory-only and frame offsets remain exact across chunked reads.
 Check(!new Settings().AudioMonitor && !new Settings().Audio, "audio off before local consent");

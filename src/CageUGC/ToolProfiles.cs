@@ -13,6 +13,8 @@ internal static class ToolProfiles
 
     internal static bool Allows(string profile,string name)
     {
+        if(name==SetupCoach.Mas)return profile=="full";
+        if(name is SetupCoach.Studio or SetupCoach.Editor or SetupCoach.Lens)return profile!="core";
         if(profile=="full"||SetupCoach.Handles(name)||name=="cage_shared")return true;
         if(name is "cage_status" or "cage_guard" or "cage_connection" or "cage_team" or "cage_tool_catalog" or
             "cage_windows" or "cage_window_switch" or "cage_window_view" or "cage_launch" or "cage_apps" or

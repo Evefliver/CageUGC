@@ -67,20 +67,22 @@ internal static class SimulatorTool
 {
     internal const string Name="cage_simulator";
     internal static readonly string[] Actions=["status","list","open","preview","focus","frame","inspect","load","new","save","patch",
-        "play","shot","logic","configure","fit","close","schema","import","export","testLogic"];
+        "play","shot","logic","configure","fit","close","schema","import","export","testLogic","package"];
     internal static readonly string[] Plays=["start","step","pause","resume","stop","get","device","view","key","pointer","click","fps","serverGet","serverSet","serverSend"];
     private static readonly SemaphoreSlim Gate=new(1,1);
     internal static bool Mutates(JsonElement args)=>Mcp.Str(args,"action") is not (null or "status" or "list" or "frame" or "inspect" or "shot" or "logic" or "schema") &&
         !(Mcp.Str(args,"action")=="export" && Mcp.Str(args,"operation") is null or "list" or "preview") &&
         !(Mcp.Str(args,"action")=="play" && Mcp.Str(args,"operation") is "get" or "serverGet");
     private static CageException Bad(string message)=>new("CG585",message);
-    internal static async Task<ToolResult> Run(JsonElement args,bool allowed,CancellationToken stop,bool manual=false)
+    internal static async Task<ToolResult> Run(JsonElement args,bool allowed,CancellationToken stop,bool manual=false,bool main=false)
     {
         string action=Mcp.Str(args,"action")??"status";
-        if(!Actions.Contains(action))throw Bad("不支持的模拟器操作。");
-        if(manual&&action is not ("status" or "open" or "preview" or "focus" or "load" or "frame" or "inspect" or "close" or "shot"))
+        if(!Actions.Contains(action)&&!(manual&&action=="ink"))throw Bad("不支持的模拟器操作。");
+        if(manual&&action is not ("ink" or "status" or "open" or "preview" or "focus" or "load" or "frame" or "inspect" or "close" or "shot"))
             throw Bad("本地预览不能执行这个操作。");
-        if(!manual&&Mutates(args))Flows.RequireInput(allowed);
+        if(!manual&&!main&&Mutates(args))Flows.RequireInput(allowed);
+        if(main&&!StudioGuard.Active)throw Bad("本机编辑已交还。");
+        if(manual&&StudioGuard.Active&&Mutates(args)&&action!="ink")throw Bad("AI 正在编辑。请先点「立即接管」。");
         if(action=="list")return ToolResult.From(new {projects=SimulatorFiles.List(),pictures=SimulatorFiles.List(true),imports=SimulatorFiles.List(exchange:true)});
         if(action=="status")
         {
@@ -98,21 +100,26 @@ internal static class SimulatorTool
             if(!File.Exists(f))f=Path.Combine(result.Folder(),"render.png");
             return ToolResult.From(result,File.Exists(f)&&new FileInfo(f).Length<8_000_000?Convert.ToBase64String(File.ReadAllBytes(f)):null);
         }
-        if(!manual)Sessions.RequireInteractive();
+        if(!manual&&!main)Sessions.RequireInteractive();
         bool take=action!="frame";
         if(take)await Gate.WaitAsync(stop);
         try
         {
             var ui=Application.Current?.Dispatcher??throw Bad("工作台窗口尚未就绪。");
-            return await ui.InvokeAsync(()=>OnUi(action,args,manual,stop),DispatcherPriority.Normal,stop).Task.Unwrap();
+            return await ui.InvokeAsync(()=>OnUi(action,args,manual,stop,main),DispatcherPriority.Normal,stop).Task.Unwrap();
         }
         finally{if(take)Gate.Release();}
     }
-    private static async Task<ToolResult> OnUi(string action,JsonElement args,bool manual,CancellationToken stop)
+    private static async Task<ToolResult> OnUi(string action,JsonElement args,bool manual,CancellationToken stop,bool main)
     {
         void Check()
         {
             stop.ThrowIfCancellationRequested();
+            if(main)
+            {
+                if(!StudioGuard.Active||DesktopProtection.Paused)throw Bad("本轮创作已结束，请先核对工程状态。");
+                return;
+            }
             if(manual)return;
             DesktopProtection.Recheck.Value?.Invoke();
             if(Mutates(args)&&(DesktopProtection.Paused||DesktopTools.LiveInputAllowed?.Invoke()==false))
@@ -125,7 +132,8 @@ internal static class SimulatorTool
         var editor=action is "open" or "preview"?await SimulatorWindow.Open(stop):SimulatorWindow.Current??throw Bad("请先打开 2D 模拟器。");
         string window=editor.WindowId;
         if(action=="schema")return await SimulatorExchange.Schema(editor,Mcp.Str(args,"operation"),stop);
-        if(action=="frame")return await editor.Frame(Mcp.Flag(args,"png")==true,stop);
+        if(action=="ink"&&manual)return await editor.Ink(args,stop);
+        if(action=="frame")return await editor.Frame(Mcp.Flag(args,"png")!=false,stop);
         if(action=="focus"){editor.Focus();return ToolResult.From(new{window});}
         static JsonElement Body(JsonElement input,string name)=>input.TryGetProperty(name,out var field)&&field.ValueKind==JsonValueKind.Object
             ?field:JsonSerializer.SerializeToElement(new {});
@@ -147,6 +155,12 @@ internal static class SimulatorTool
 
         var current=await editor.State(stop);
         int revision=Mcp.Num(current,"version")??throw Bad("请刷新模拟器后读取工程版本。");
+        if(action=="package")
+        {
+            if(Mcp.Num(args,"revision")!=revision)throw Bad("请先 inspect 并提供最新工程 revision。");
+            Check();
+            return await StudioTransfer.Package(editor,revision,stop);
+        }
         var storage=Body(current,"storage");
         string? path=Mcp.Str(storage,"path");
         bool dirty=SimulatorWindow.Dirty(current);

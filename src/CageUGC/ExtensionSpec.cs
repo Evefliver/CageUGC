@@ -31,11 +31,11 @@ internal sealed record ExtensionSpec(string Id,string Title,string Transport,str
             throw Bad("标准输入输出服务请直接指定本机可执行文件。");
         string? exe;
         if(Path.IsPathFullyQualified(name))exe=Path.GetFullPath(name);
-        else if(Path.GetFileName(name)!=name)exe=Path.GetFullPath(name,Directory??AppContext.BaseDirectory);
+        else if(Path.GetFileName(name)!=name)exe=Path.GetFullPath(name,Directory??AppPaths.Root);
         else exe=(Environment.GetEnvironmentVariable("PATH")??"").Split(';',StringSplitOptions.RemoveEmptyEntries)
             .Select(x=>x.Trim().Trim('"')).Where(x=>Path.IsPathFullyQualified(x)&&!x.StartsWith(@"\\",StringComparison.Ordinal))
             .Select(x=>Path.Combine(x,name)).FirstOrDefault(File.Exists);
-        if(!File.Exists(exe)||Path.GetFileName(exe).Equals("CageUGC.exe",StringComparison.OrdinalIgnoreCase))
+        if(!File.Exists(exe)||Path.GetFileName(exe).Equals("CageUGC.Mcp.exe",StringComparison.OrdinalIgnoreCase)||Path.GetFileName(exe).Equals("CageUGC.exe",StringComparison.OrdinalIgnoreCase))
             throw Bad("找不到外部程序，或目标是 CageUGC 自身。");
         return Path.GetFullPath(exe);
     }

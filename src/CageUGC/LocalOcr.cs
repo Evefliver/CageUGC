@@ -13,7 +13,7 @@ namespace CageUGC;
 internal static class LocalOcr
 {
     private static readonly SemaphoreSlim Gate = new(1);
-    private static readonly string Root = Path.Combine(AppContext.BaseDirectory,"OcrModels");
+    private static readonly string Root = Path.Combine(AppPaths.Resources,"OcrModels");
     private static string FileFor(string role) => Path.Combine(Root,$"ch_PP-OCRv5_{role}_mobile.onnx");
     internal static bool Available => File.Exists(FileFor("rec")) && File.Exists(FileFor("det"));
     private static InferenceSession? recognition,detection;

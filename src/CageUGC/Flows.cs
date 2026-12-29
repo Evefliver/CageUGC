@@ -16,7 +16,7 @@ internal static class Flows
     internal static Workflow[] LoadWorkflows()
     {
         var result = new List<Workflow>();
-        foreach (var path in new[] { Path.Combine(AppContext.BaseDirectory, "Workflows.json") })
+        foreach (var path in new[] { Path.Combine(AppPaths.Resources,"Workflows.json") })
         {
             try
             {

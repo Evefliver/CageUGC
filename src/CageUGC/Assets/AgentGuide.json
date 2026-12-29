@@ -1614,5 +1614,259 @@
         "effect": "observe"
       }
     ]
+  },
+  {
+    "id": "studio_view",
+    "title": "同步预览与圈点",
+    "summary": "与编辑器共享同一画面，包括未保存的修改。",
+    "requires": "先安装 2D 模拟器。在主窗口操作。标记按画面位置显示，不绑定到元素。",
+    "steps": [
+      {
+        "name": "cage_simulator_view",
+        "arguments": {
+          "action": "open"
+        },
+        "expect": "打开预览。未连接分身时使用本机编辑器。",
+        "effect": "open"
+      },
+      {
+        "name": "cage_simulator_view",
+        "arguments": {
+          "action": "status"
+        },
+        "expect": "等待 ready 为 true。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_simulator_view",
+        "arguments": {
+          "action": "frame"
+        },
+        "expect": "读取 PNG 及 source、width、height。不要用缩略图坐标。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_simulator_view",
+        "arguments": {
+          "action": "circle",
+          "source": "$source",
+          "width": 1920,
+          "height": 963,
+          "x": 150,
+          "y": 115,
+          "endX": 460,
+          "endY": 260
+        },
+        "expect": "用最新原图的尺寸和目标矩形替换示例值。回读 marks，再取 frame。",
+        "effect": "annotate"
+      }
+    ]
+  },
+  {
+    "id": "maintenance",
+    "title": "更新与故障报告",
+    "summary": "查询权限并在本机生成诊断包。",
+    "requires": "不自动上传。由用户核对 ZIP 内容和分享对象。",
+    "steps": [
+      {
+        "name": "cage_maintenance",
+        "arguments": {
+          "action": "status"
+        },
+        "expect": "查看 elevated、version 及更新状态。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_maintenance",
+        "arguments": {
+          "action": "check_update"
+        },
+        "expect": "检查发布版本是否提供全量和模块更新。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_maintenance",
+        "arguments": {
+          "action": "export"
+        },
+        "expect": "用户要求导出时申请确认。用 cage_doctor 的 approval 查询 ticket。",
+        "effect": "confirm"
+      }
+    ]
+  },
+  {
+    "id": "editor_bridge",
+    "title": "离线编辑器查询",
+    "summary": "只查询已绑定的本地离线编辑器。",
+    "requires": "需要普通权限。未绑定时请用户在扩展页选择可信的离线编辑器。",
+    "steps": [
+      {
+        "name": "cage_betterugc",
+        "arguments": {
+          "action": "status"
+        },
+        "expect": "确认 bound 和 verified 均为 true。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_betterugc",
+        "arguments": {
+          "action": "tools"
+        },
+        "expect": "只调用 available 中的查询。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_betterugc",
+        "arguments": {
+          "action": "schema",
+          "tool": "list_maps"
+        },
+        "expect": "核对分页参数。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_betterugc",
+        "arguments": {
+          "action": "query",
+          "tool": "list_maps",
+          "options": {
+            "limit": 10
+          }
+        },
+        "expect": "查询当前工作区工程。路径仅供本机使用。",
+        "effect": "observe"
+      }
+    ]
+  },
+  {
+    "id": "mas_queues",
+    "title": "本机队列",
+    "summary": "查询已有队列，按需申请启动或停止。",
+    "requires": "仅限本机已安装且可信的服务。运行一次或停止须由用户确认。",
+    "steps": [
+      {
+        "name": "cage_auto_mas",
+        "arguments": {
+          "action": "status"
+        },
+        "expect": "检查端口和版本。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_auto_mas",
+        "arguments": {
+          "action": "queues"
+        },
+        "expect": "使用当前队列编号，检查 blocked、taskId 和 stopping。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_auto_mas",
+        "arguments": {
+          "action": "start",
+          "queue": "$queue"
+        },
+        "expect": "仅按用户明确要求提交一次。用 cage_doctor 的 approval 查询 ticket，随后重新查询 queues。",
+        "effect": "confirm"
+      }
+    ]
+  },
+  {
+    "id": "studio_handoff",
+    "title": "本机创作、交还与独立关卡试玩",
+    "summary": "同一 MCP 连接操作本机编辑器。仅按用户要求转入分身。",
+    "requires": "安装模拟器，使用普通权限。生成关卡前在扩展页绑定离线编辑器。官方操作需要分身键鼠许可和当前租约。",
+    "steps": [
+      {
+        "name": "cage_studio",
+        "arguments": {
+          "action": "status"
+        },
+        "expect": "核对 installed、running、protectedEditor。已有工程应先保存，不覆盖用户内容。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_studio",
+        "arguments": {
+          "action": "begin"
+        },
+        "expect": "等用户确认。通过同一连接用 cage_doctor approval 查 ticket，再查 status 的 mine。",
+        "effect": "confirm"
+      },
+      {
+        "name": "cage_studio",
+        "arguments": {
+          "action": "step",
+          "options": {
+            "action": "inspect"
+          }
+        },
+        "expect": "读 revision、dirty 和当前节点。step 的 options 使用 cage_simulator 的参数。先用 schema 查看允许的操作，再按需 patch。",
+        "effect": "observe"
+      },
+      {
+        "name": "cage_studio",
+        "arguments": {
+          "action": "step",
+          "options": {
+            "action": "package",
+            "revision": 12
+          }
+        },
+        "expect": "仅在需要导入原神时执行。替换为最新 revision。核对 receipt、notes 和 check，保留 job、sha256 和 name。仅生成独立 GIL。",
+        "effect": "write"
+      },
+      {
+        "name": "cage_studio",
+        "arguments": {
+          "action": "handoff",
+          "play": true
+        },
+        "expect": "结束本轮，释放蓝框并留下可见试玩窗口。若用户要继续编辑，改用 play=false。出错时调用 release，勿反复授权。",
+        "effect": "open"
+      },
+      {
+        "name": "cage_genshin_open",
+        "arguments": {
+          "page": "my_qiyu",
+          "window": "$window"
+        },
+        "expect": "先核对分身前台原神窗口。仅在允许操作的测试会话中进入本地存档。",
+        "effect": "open"
+      },
+      {
+        "name": "cage_qx",
+        "arguments": {
+          "action": "importLevel",
+          "window": "$window",
+          "job": "$job",
+          "sha256": "$sha256",
+          "allowImport": true
+        },
+        "expect": "仅经用户授权导入。检查 data.imported 和 data.archiveName，未确认时不要重发。",
+        "effect": "confirm"
+      },
+      {
+        "name": "cage_genshin_open",
+        "arguments": {
+          "page": "editor",
+          "window": "$window",
+          "archiveName": "$name"
+        },
+        "expect": "复核 verifiedArchive 和关卡标题。名称不符时停止。",
+        "effect": "open"
+      },
+      {
+        "name": "cage_qx",
+        "arguments": {
+          "action": "playtest",
+          "window": "$window",
+          "allowTrialUpload": true
+        },
+        "expect": "只在用户允许官方临时上传后执行。检查 qx.playing 和实际画面，核对作品的文字、位置、交互。不要公开发布。",
+        "effect": "confirm"
+      }
+    ]
   }
 ]

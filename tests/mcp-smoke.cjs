@@ -44,7 +44,7 @@ function request(method, params) {
   checks.push("stdio handshake");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listing = (await request("tools/list", {})).result.tools;
-  assert.match(handshake.result.serverInfo.version, /^1\.2\.1\+/);
+  assert.match(handshake.result.serverInfo.version, /^1\.3\.0\+/);
   assert.equal(new Set(listing.map(tool => tool.name)).size, listing.length);
   const launch = listing.find(t => t.name === "cage_launch");
   assert.deepEqual(launch.inputSchema.properties.gamePathChoice.enum, ["detected", "launcher"]);
@@ -87,7 +87,7 @@ function request(method, params) {
   assert.equal(keyboard.maxChord,12);
   for (const key of ["NumPadEnter","RAlt","RShift","LWin","PrintScreen","Pause","ScrollLock","Slash","F24","NumPad9"])
     assert(keyboard.keys.some(k=>k.name===key), key);
-  checks.push("offline keyboard inventory, aliases and 1.2.1 handshake");
+  checks.push("offline keyboard inventory, aliases and 1.3.0 handshake");
   assert.equal((await get("cage_tool_catalog")).count, listing.length);
   assert.ok((await get("cage_workflow_list")).workflows.some(flow => flow.name === "genshin.editor" && flow.stateDriven));
   const operate = listing.find(t => t.name === "cage_operate");

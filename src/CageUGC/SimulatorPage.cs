@@ -28,7 +28,15 @@ internal sealed class SimulatorPage : IDisposable
     private readonly Image view=new(){Stretch=Stretch.Uniform};
     private SimulatorServer? reader;
     private WebView2? archive;
-    private bool synchronized,disposed;
+    private bool synchronized,disposed,localSource;
+    private StudioLens? lens;
+    private string? source;
+    private int pixelWidth,pixelHeight;
+    private long sequence;
+    private bool minimized;
+    private int? boundSession;
+    private readonly SemaphoreSlim lensGate=new(1,1);
+    private bool Local => worker || (localSource && SimulatorWindow.Running);
     private readonly SplatPage splats;
     internal DockPanel Root {get;}=Ui.Page("2D 模拟器");
     internal bool Busy=>updates.Busy||splats.Busy;
@@ -46,6 +54,7 @@ internal sealed class SimulatorPage : IDisposable
         center.VerticalAlignment=VerticalAlignment.Center;center.HorizontalAlignment=HorizontalAlignment.Center;
         center.TextAlignment=TextAlignment.Center;center.Margin=new(18);
         center.SetResourceReference(TextBlock.ForegroundProperty,"Muted");
+        RenderOptions.SetBitmapScalingMode(view,BitmapScalingMode.HighQuality);
         screen.Children.Add(center);screen.Children.Add(view);
         var livePage=new DockPanel {Margin=new(12)};
         follow=Button("跟随分身",ToggleFollow);
@@ -58,14 +67,14 @@ internal sealed class SimulatorPage : IDisposable
         edit.IsEnabled=play.IsEnabled=saved.IsEnabled=false;
         projects.SelectionChanged+=(_,_)=>edit.IsEnabled=play.IsEnabled=saved.IsEnabled=Selected()!=null;
         Dock(livePage,Row(Button(worker?"打开模拟器":"在分身打开",()=>_=Open(null),true),
-            follow,Button("返回分身操作",()=>_=ActivateEditor()),manage));
+            Button("独立预览与圈点",()=>_=ShowLens(),true),follow,Button("返回编辑器",()=>_=ActivateEditor()),manage));
         Dock(livePage,Row(projects,edit,play,saved));
         Dock(livePage,hint,System.Windows.Controls.Dock.Bottom);
         var matte=new Border {Child=screen,BorderThickness=new(1),CornerRadius=new(8),Padding=new(4),Margin=new(0,2,0,6)};
         matte.SetResourceReference(Border.BackgroundProperty,"Canvas");matte.SetResourceReference(Border.BorderBrushProperty,"Line");
         livePage.Children.Add(matte);
         var components=Scroll(Stack(
-            Card(Title("千星沙箱模拟器"),version,new UpdateMeter(updates),Row(prepare,refresh,repair,rollback),automatic,
+            Card(Title("千星沙箱模拟器"),version,new UpdateMeter(updates),Row(prepare,refresh,repair,rollback,Button("独立预览与圈点",()=>_=ShowLens())),automatic,
                 Note("跨版本更新为实验性功能。新组件在独立目录中安装，检查通过后下次启动生效。回退后会暂停自动更新。")),
             Card(Title("本地组件与数据"),
                 Note("首次安装从原项目核对版本并从 npm 下载。需要 Node.js 22 或更高版本，缺少时会在 Cage 数据目录内单独准备，不改系统配置。"),
@@ -73,7 +82,7 @@ internal sealed class SimulatorPage : IDisposable
                 Row(Button("打开数据目录",()=>Try(()=>OpenFolder(SimulatorPackages.Root))),
                     Button("模拟器原项目",()=>Visit(SimulatorPackages.Repo)),Button("图元工具原项目",()=>Visit("BillGoldenWater/mw_splat")))),
             Card(Title("两种预览"),
-                Note("「跟随分身」显示分身中同一个编辑器，包括未保存的修改和试玩。切到其他页面会暂停传图，编辑器继续运行。"),
+                Note("「独立预览与圈点」使用当前分身的编辑器，未连接时在本机启动。标记同步到编辑器，不写入存档。独立窗口打开时切换页面仍可查看。"),
                 Note("「预览存档」在本页打开独立只读视图，跟随磁盘变化，可从页面单独试玩。"))));
         components.Margin=new(12);
         tabs.Items.Add(new TabItem{Header="编辑与预览",Content=livePage});
@@ -99,7 +108,7 @@ internal sealed class SimulatorPage : IDisposable
         });
         Root.IsVisibleChanged+=(_,_)=>{if(Root.IsVisible&&Root.IsLoaded&&!disposed)Try(()=>Refresh());};
         updates.Changed+=UpdateChanged;
-        Root.Unloaded+=(_,_)=>StopPreview(keep:true);
+        Root.Unloaded+=(_,_)=>{if(lens==null)StopPreview(keep:true);};
     }
     private void ProjectMenu(Button button)
     {
@@ -119,6 +128,7 @@ internal sealed class SimulatorPage : IDisposable
     }
     private void ToggleFollow()
     {
+        if(lens!=null){lens.Shell.Activate();return;}
         if(synchronized && live!=null)StopPreview();
         else Mirror();
     }
@@ -195,8 +205,8 @@ internal sealed class SimulatorPage : IDisposable
 
     private async Task<ToolResult> Request(string action,CancellationToken stop,string? path=null)
     {
-        var call=BuiltInAssistant.Tool(SimulatorTool.Name,new{action,path});
-        var result=worker?await SimulatorTool.Run(Mcp.Arguments(call),true,stop,manual:true):
+        var call=BuiltInAssistant.Tool(SimulatorTool.Name,new{action,path,png=true});
+        var result=Local?await SimulatorTool.Run(Mcp.Arguments(call),true,stop,manual:true):
             await SessionPipe.Request(session()??throw new CageException("CG585","请先从主桌面连接分身，或选择「预览存档」。"),
                 call,actor:TeamOptions.Load().LocalOperator(),cancellation:stop);
         if(result.IsError)
@@ -212,17 +222,87 @@ internal sealed class SimulatorPage : IDisposable
         {
             if(SimulatorPackages.Read().Active?.Ready!=true){tabs.SelectedIndex=2;return;}
             if(require&&project==null)throw new CageException("CG586","请先选择一个工程。");
-            Color(status,"正在准备分身编辑器…","Accent");
+            if(!worker&&localSource&&SimulatorWindow.Running && session()!=null)
+                throw new CageException("CG585","请先保存并关闭本机编辑器，再切换到分身。");
+            localSource=!worker && session()==null;
+            Color(status,"正在准备编辑器…","Accent");
             await Request(preview?"preview":"open",lifetime.Token,project);
             if(disposed||!Root.IsVisible||tabs.SelectedIndex!=0)return;
             Color(status,"编辑器已就绪。保存到工程目录后，可在本页查看独立存档。","Success");Mirror();
         }
         catch(Exception ex){Error(ex);}
     }
+    private async Task ShowLens()
+    {
+        try{await OpenLens(lifetime.Token);}
+        catch(Exception ex){Error(ex);if(!disposed)Ui.Alert(owner,"独立预览",ex.Message,AlertKind.Warning);}
+    }
+    private async Task OpenLens(CancellationToken stop)
+    {
+        if(!await lensGate.WaitAsync(0,stop))throw new CageException("CG585","预览正在打开。");
+        try
+        {
+            if(SimulatorPackages.Read().Active?.Ready!=true){tabs.SelectedIndex=2;throw new CageException("CG585","请先安装 2D 模拟器。");}
+            if(lens!=null && source!=null){
+                if(lens.Shell.WindowState==WindowState.Minimized)lens.Shell.WindowState=WindowState.Normal;
+                lens.Shell.Activate();return;
+            }
+            localSource=!worker && (session()==null || SimulatorWindow.Running);
+            if(localSource && !SimulatorWindow.Running)await SimulatorWindow.Open(stop);
+            else await Request("open",stop);
+            stop.ThrowIfCancellationRequested();
+            if(disposed)return;
+            if(lens==null)
+            {
+                lens=new StudioLens(async (kind,x,y,u,v)=>{await Mark(kind,x,y,u,v,lifetime.Token);},()=>_=ActivateEditor());
+                lens.Shell.Closed+=(_,_)=>{lens=null;follow.Content="停止跟随";if(!disposed&&!Root.IsVisible)StopPreview(keep:true);};
+            }
+            lens.Shell.WindowState=WindowState.Maximized;lens.Shell.Show();lens.Shell.Activate();Mirror();
+        }
+        finally{lensGate.Release();}
+    }
+    private async Task<ToolResult> Mark(string kind,int x,int y,int endX,int endY,CancellationToken stop)
+    {
+        if(source==null || boundSession!=(Local?Sessions.Current:session()))throw new CageException("CG585","请等当前画面刷新。");
+        var call=BuiltInAssistant.Tool(SimulatorTool.Name,new{action="ink",kind,x,y,endX,endY,width=pixelWidth,height=pixelHeight,source});
+        var result=Local?await SimulatorTool.Run(Mcp.Arguments(call),true,stop,manual:true):
+            await SessionPipe.Request(boundSession!.Value,call,actor:TeamOptions.Load().LocalOperator(),cancellation:stop);
+        if(result.IsError)throw new CageException("CG585",Mcp.Str(JsonSerializer.Deserialize<JsonElement>(result.Text),"message")??"标记失败。");
+        return result;
+    }
+    internal async Task<ToolResult> LensCommand(JsonElement a,CancellationToken stop)
+    {
+        string action=SetupCoach.Need(a,"action");
+        if(action=="open")await OpenLens(stop);
+        if(action=="close")lens?.Shell.Close();
+        if(action=="zoom")
+        {
+            int percent=SetupCoach.Number(a,"percent");
+            if(lens==null||percent is >0 and <25)throw new CageException("CG585","先打开独立预览。缩放为 0（适应）或 25 至 400。");
+            lens.Zoom(percent);
+        }
+        if(action=="frame")
+        {
+            if(lens==null||source==null)throw new CageException("CG585","请先打开预览并等待画面就绪。");
+            return await Request("frame",stop);
+        }
+        if(action is "point" or "circle" or "arrow" or "clear" or "undo")
+        {
+            if(lens==null||source==null||source!=Mcp.Str(a,"source")||pixelWidth!=Mcp.Num(a,"width")||pixelHeight!=Mcp.Num(a,"height"))
+                throw new CageException("CG585","请先打开预览，使用最新 frame 的 source、width、height。");
+            int x=action is "undo" or "clear"?0:SetupCoach.Number(a,"x");
+            int y=action is "undo" or "clear"?0:SetupCoach.Number(a,"y");
+            return await Mark(action,x,y,action is "circle" or "arrow"?SetupCoach.Number(a,"endX"):x,
+                action is "circle" or "arrow"?SetupCoach.Number(a,"endY"):y,stop);
+        }
+        return ToolResult.From(new{ok=true,opened=lens!=null,ready=source!=null,source,width=pixelWidth,height=pixelHeight,sequence,
+            session=boundSession,local=Local,minimized,format="png",installed=SimulatorPackages.Read().Active?.Ready==true});
+    }
+
     private async Task ActivateEditor()
     {
-        try {await Request("focus",lifetime.Token);if(!worker)back();}
-        catch(Exception ex){Error(ex);}
+        try {await Request("focus",lifetime.Token);if(!Local)back();}
+        catch(Exception ex){Error(ex);lens?.Interrupted(ex.Message,false);}
     }
     private void StopPreview(bool keep=false)
     {
@@ -235,12 +315,12 @@ internal sealed class SimulatorPage : IDisposable
     }
     private void DisplayHint(string text)
     {
-        view.Source=null;center.Visibility=Visibility.Visible;center.Text=text;
+        minimized=false;source=null;boundSession=null;pixelWidth=pixelHeight=0;sequence=0;lens?.Update(null,text);view.Source=null;center.Visibility=Visibility.Visible;center.Text=text;
     }
     private async void Mirror()
     {
         if(disposed)return;
-        StopPreview();synchronized=true;follow.Content="停止跟随";
+        StopPreview();synchronized=true;follow.Content=lens==null?"停止跟随":"查看独立窗口";
         live=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var stop=live.Token;
         center.Text="等待分身中的 2D 模拟器…";
@@ -252,10 +332,10 @@ internal sealed class SimulatorPage : IDisposable
             bool polling=false;
             while(!stop.IsCancellationRequested)
             {
-                if(!Root.IsVisible || tabs.SelectedIndex!=0 || owner.WindowState==WindowState.Minimized){await Task.Delay(600,stop);continue;}
+                if(lens?.Visible!=true && (!Root.IsVisible || tabs.SelectedIndex!=0 || owner.WindowState==WindowState.Minimized)){await Task.Delay(600,stop);continue;}
                 try
                 {
-                    if(!worker&&session()==null)
+                    if(!Local&&session()==null)
                     {
                         DisplayHint("连接分身后可实时查看编辑器。也可以预览本地存档。");
                         await Task.Delay(1700,stop);continue;
@@ -272,21 +352,37 @@ internal sealed class SimulatorPage : IDisposable
                         polling=true;
                     }
                     var start=clock.ElapsedMilliseconds;
+                    var targetSession=Local?Sessions.Current:session();
                     var result=await Request("frame",stop);
                     if(result.Image==null)throw new CageException("CG585","没有可显示的画面。");
                     var bitmap=await Task.Run(()=>StudioUi.Image(Convert.FromBase64String(result.Image)),stop);
                     stop.ThrowIfCancellationRequested();
+                    if(targetSession!=(Local?Sessions.Current:session()))continue;
+                    var meta=JsonSerializer.Deserialize<JsonElement>(result.Text);
+                    boundSession=targetSession;
+                    source=Mcp.Str(meta,"source");pixelWidth=bitmap.PixelWidth;pixelHeight=bitmap.PixelHeight;
+                    sequence=meta.GetProperty("sequence").GetInt64();
+                    minimized=Mcp.Flag(meta,"minimized")==true;
                     center.Visibility=Visibility.Collapsed;view.Source=bitmap;
+                    lens?.Update(bitmap,(Local?"本机":"分身")+(minimized?"后台同步":"同步")+" · PNG 无损   拖动圈选或画箭头，单击指点，Ctrl + 滚轮缩放，编辑器中按 Alt 拖动也可圈选");
                     if(clock.ElapsedMilliseconds-last>=1800)
                     {
-                        hint.Text=$"分身同步中   ·   {bitmap.PixelWidth} × {bitmap.PixelHeight}   ·   {DateTime.Now:HH:mm:ss}    编辑请返回分身";
+                        hint.Text=$"{(Local?"本机":"分身")}同步中   ·   {bitmap.PixelWidth} × {bitmap.PixelHeight}   ·   {DateTime.Now:HH:mm:ss}    编辑请返回源窗口";
                         last=clock.ElapsedMilliseconds;
                     }
-                    await Task.Delay(Math.Max(20,150-(int)(clock.ElapsedMilliseconds-start)),stop);
+                    int interval=lens?.Visible==true ? 90 : 150;
+                    await Task.Delay(Math.Max(16,interval-(int)(clock.ElapsedMilliseconds-start)),stop);
                 }
                 catch(Exception ex) when(!stop.IsCancellationRequested)
                 {
-                    DisplayHint(CageException.From(ex).Message);
+                    var problem=CageException.From(ex);
+                    if(problem.Code=="CG587" && boundSession==(Local?Sessions.Current:session()))
+                    {
+                        source=null;minimized=true;
+                        lens?.Interrupted(problem.Message,true);
+                        hint.Text=problem.Message;
+                    }
+                    else DisplayHint(problem.Message);
                     polling=false;
                     await Task.Delay(1550,stop);
                 }
@@ -296,6 +392,7 @@ internal sealed class SimulatorPage : IDisposable
     }
     private async Task Saved()
     {
+        if(lens!=null){Color(status,"请先关闭独立同步窗口，再预览磁盘存档。","Warning");return;}
         StopPreview();
         live=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var stop=live.Token;
@@ -323,6 +420,6 @@ internal sealed class SimulatorPage : IDisposable
     {
         if(disposed)return;
         disposed=true;
-        updates.Changed-=UpdateChanged;lifetime.Cancel();StopPreview();splats.Dispose();lifetime.Dispose();
+        lens?.Shell.Close();updates.Changed-=UpdateChanged;lifetime.Cancel();StopPreview();splats.Dispose();lifetime.Dispose();
     }
 }

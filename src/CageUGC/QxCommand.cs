@@ -8,9 +8,9 @@ namespace CageUGC;
 // One foreground, one actor and one input lock for a whole subtask.
 internal sealed partial class QxCommand
 {
-    internal static readonly string[] Actions = ["inspect","archives","find","click","set","search","place","drag","wait",
+    internal static readonly string[] Actions = ["inspect","archives","importLevel","find","click","set","search","place","drag","wait",
         "playtest","finish","resume","verify","graph","scenario"];
-    internal static bool Mutates(JsonElement args) => Mcp.Str(args,"action") is "click" or "set" or "search" or "place" or
+    internal static bool Mutates(JsonElement args) => Mcp.Str(args,"action") is "importLevel" or "click" or "set" or "search" or "place" or
         "drag" or "playtest" or "finish" or "resume" or "scenario" ||
         Mcp.Str(args,"action")=="find" && Mcp.Num(args,"scrolls")>0 ||
         Mcp.Str(args,"action")=="graph" && Mcp.Str(args,"operation") is not (null or "inspect" or "plan" or "review" or "readback" or "batchPlan" or "verifyVisible");
@@ -60,6 +60,7 @@ internal sealed partial class QxCommand
         if(returned)task.log.Add(new{action="returnFromSandbox"});
         try
         {
+            if (action=="importLevel") return await task.ImportLevel();
             if (action=="archives") return await ArchiveGrid.List(task.window,settings.OcrLanguage,stop);
             if (action=="graph") return await task.Graph();
             if (action=="scenario") return await task.Scenario();
@@ -134,7 +135,7 @@ internal sealed partial class QxCommand
             if(uploading && s.Page==Editor)
             {
                 if(editorSince<0)editorSince=time.ElapsedMilliseconds;
-                else if(time.ElapsedMilliseconds-editorSince>=3000)
+                else if(time.ElapsedMilliseconds-editorSince>=5500)
                 {
                     s.Dispose();
                     throw Invalid("上传后已返回编辑器，未进入试玩。请查看游戏提示，未重复上传。");

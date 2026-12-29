@@ -28,7 +28,7 @@ internal sealed class LocalApi : IAsyncDisposable
     {
         port=settings.Port;
         grants=settings.Clients??[];
-        var builder=WebApplication.CreateEmptyBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory,
+        var builder=WebApplication.CreateEmptyBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppPaths.Root,
             ApplicationName=typeof(LocalApi).Assembly.GetName().Name});
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrelCore().UseSockets().ConfigureKestrel(options=>

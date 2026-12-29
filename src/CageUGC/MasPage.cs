@@ -38,17 +38,18 @@ internal sealed class MasPage
         Buttons();
     }
     private void Try(Action task){try{task();}catch(Exception e){Color(feedback,CageException.From(e).Display,"Warning");}}
-    private void Launch()=>Try(()=>
+    private void Launch()=>Try(()=>{if(LaunchSelected(owner))Color(feedback,"等待 AUTO-MAS 启动后点击连接。");});
+    internal static bool LaunchSelected(Window owner)
     {
         var dialog=new OpenFileDialog{Title="选择已安装的 AUTO-MAS",Filter="AUTO-MAS|AUTO-MAS.exe;AUTO-MAS-Runtime.exe",CheckFileExists=true};
-        if(dialog.ShowDialog(owner)!=true)return;
+        if(dialog.ShowDialog(owner)!=true)return false;
         var file=dialog.FileName;
         if(!new[]{"AUTO-MAS.exe","AUTO-MAS-Runtime.exe"}.Contains(Path.GetFileName(file),StringComparer.OrdinalIgnoreCase)||
             file.StartsWith(@"\\",StringComparison.Ordinal))throw new CageException("CG595","请选择本机的 AUTO-MAS 程序。");
-        if(!Ui.Confirm(owner,"启动 AUTO-MAS","原程序将按已有配置启动，可能触发原程序的定时或启动队列。","启动","取消"))return;
+        if(!Ui.Confirm(owner,"启动 AUTO-MAS","原程序将按已有配置启动，可能触发原程序的定时或启动队列。","启动","取消"))return false;
         using var instance=Process.Start(new ProcessStartInfo(file){UseShellExecute=true,WorkingDirectory=Path.GetDirectoryName(file)!});
-        Color(feedback,"等待 AUTO-MAS 启动后点击连接。");
-    });
+        return instance!=null;
+    }
     private void Toggle()=>Try(()=>
     {
         if(api!=null){Disconnect();return;}

@@ -148,7 +148,7 @@ internal static class TeamSetup
     {
         var entry=new Dictionary<string,object>
         {
-            ["command"]=Path.Combine(AppContext.BaseDirectory,"CageUGC.exe"),["args"]=new[]{"mcp","--auto"}
+            ["command"]=AppPaths.Mcp,["args"]=new[]{"mcp","--auto"}
         };
         if(id!="local")
         {

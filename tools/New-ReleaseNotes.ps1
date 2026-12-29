@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$RegCount,
     [Parameter(Mandatory = $true)][string]$OcrNote,
     [Parameter(Mandatory = $true)][string]$McpCount,
-    [string]$PackageVersion = '1.2.1',
+    [string]$PackageVersion = '1.3.0',
     [string]$ExtraNotes = '',
     [Parameter(Mandatory = $true)][string]$OutputPath
 )

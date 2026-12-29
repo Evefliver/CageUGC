@@ -35,7 +35,7 @@ internal static class OcrWorker
     {
         if (worker is { HasExited: false } && language == locale) return worker;
         Close();
-        var helper = Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe");
+        var helper = AppPaths.Ocr;
         if (!File.Exists(helper)) throw new CageException("CG307", "缺少 CageUGC.Ocr.exe。");
         var start = new ProcessStartInfo(helper)
         {

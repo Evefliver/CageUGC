@@ -111,7 +111,7 @@ internal static class Mcp
         Declare("cage_audio_read", "用本连接的音频 stream 分段读取。offset 是 48 kHz 采样序号，默认 0。durationMs 默认 3000，范围 1–10000。waitMs 默认 0，上限 10000。普通读取看 next、frames 和电平，includeAudio=false 不附 WAV。使用 detect 时改读 events 和 to，若附带首个事件音频剪辑则读 report.events、report.to。", true, new { stream=TextField, waitMs=new { type="integer", minimum=0, maximum=10000 }, offset=new { type="integer", minimum=0, maximum=5760000 }, durationMs=DefaultRange(1,10000,3000), includeAudio=FlagField, detect=Detection }, "stream"),
         Declare("cage_audio_stop", "停止本连接的监听并清空缓冲。建议传音频 stream 核对目标。stopped=false 表示当前没有可停止的任务，其他连接的任务不可停止。", false, new { stream=TextField }),
         Declare("cage_audio_test", "需要音频授权。在分身播放短测试音并检查回环，本机播放开启时可能听到。用 testPassed 判断是否检测到测试音，includeAudio=false 不附 WAV。", false, new { includeAudio=FlagField }),
-        Declare("cage_operate", "观察或执行 1–16 步短队列。边看边做优先 cage_live。仅观察可省略 steps，按前台选择 UI 控件或画面。执行需键鼠许可及 window 或有效 frame，dryRun=true 只试排。profile=playtest 或 editor 会让按键与坐标点击跨帧保持。point、toPoint、region=[x,y,w,h] 都相对完整窗口，范围 0–1。view=frame 配合 region 和 zoom=1–6 取原始局部，diff 配 afterRev，none 不取下一状态。步骤可用 whenPage、untilPage、waitChange、stopWhen、whenSignal。成功看 receipt 和可选 observation，失败看 failedAt、steps、submitted（失败步骤）及 anySubmitted（整批）。观察失败也不能重发已执行步骤。", false,
+        Declare("cage_operate", "观察或执行 1–16 步短队列。本机 2D 创作用 cage_studio，先查 topic=studio_handoff。用户授权后独占操作，完成时 handoff 留下预览。边看边做优先 cage_live。仅观察可省略 steps，按前台选择 UI 控件或画面。执行需键鼠许可及 window 或有效 frame，dryRun=true 只试排。profile=playtest 或 editor 会让按键与坐标点击跨帧保持。point、toPoint、region=[x,y,w,h] 都相对完整窗口，范围 0–1。view=frame 配合 region 和 zoom=1–6 取原始局部，diff 配 afterRev，none 不取下一状态。步骤可用 whenPage、untilPage、waitChange、stopWhen、whenSignal。成功看 receipt 和可选 observation，失败看 failedAt、steps、submitted（失败步骤）及 anySubmitted（整批）。观察失败也不能重发已执行步骤。", false,
             new { window = TextField, frame = TextField, after = TextField, dryRun = FlagField, settleMs = SettleMs,
                 profile = new { type = "string", @enum = new[] { "playtest", "editor" } }, region = RelativeRegion, zoom = DetailZoom,
                 view = new { type = "string", @enum = new[] { "auto", "ui", "diff", "frame", "none" } }, afterRev=NumberField, scope=Choice("all","controls","focus"),
@@ -139,7 +139,7 @@ internal static class Mcp
                 value = new { type = new[] { "string", "number" } }, timeoutMs = DefaultRange(0,8000,1200), returnState = FlagField,
                 until = new { type = "string", @enum = new[] { "exists", "gone", "enabled", "disabled", "focused", "value_equals", "value_contains", "title_contains", "changed" } } }, "action"),
 
-        Declare("cage_simulator","工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，frame 看网页，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 用图片或图元 JSON 生成独立工程，keepText 可拆分文字层。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。",false,
+        Declare("cage_simulator","工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，package 传最新 revision，调用已绑定的离线编辑器在隔离目录生成独立超限 GIL。核对 receipt、notes、check，成功仅表示文件已回读。frame 默认看无损 PNG，png=false 改用 JPEG，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 用图片或图元 JSON 生成独立工程，keepText 可拆分文字层。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。",false,
             new {action=new {type="string",@enum=SimulatorTool.Actions},path=TextField,operation=TextField,revision=NumberField,
                 change=new {type="object"},options=new {type="object"},detail=FlagField,png=FlagField,keepText=FlagField,count=DefaultRange(4,4096,128),
                 iterations=DefaultRange(1,6000,400),refine=DefaultRange(0,6000,180),batch=DefaultRange(1,128,32),
@@ -166,8 +166,8 @@ internal static class Mcp
         Declare("cage_flow_run", "执行 1–100 步流程，传 steps，按 window 或 process、title 选窗口。支持 focus、focusWindow、key、text、click、clickAnchor、ocrClick、scroll、sleep、waitAnchor、waitPage、assertPage、capture、pageState、ui 及定时键鼠。point、toPoint 按完整窗口的 0–1 比例，sleep 用 ms，控件操作放在 ui 对象中。遇错停止，看 ok、failedAt 和已执行 steps。流程不会自动撤销。", false, new { window = TextField, process = TextField, title = TextField, steps = new { type = "array", items = new { type = "object" }, minItems = 1, maxItems = 100 } }, "steps"),
         Declare("cage_workflow_list", "列出内置流程、状态导航和 Data/Workflows 下有效的自定义工作流。workflows 含 name、title、description、steps 和目标窗口信息。stateDriven=true 的导航按页面决定步骤，steps=0 不表示没有操作。", true),
         Declare("cage_workflow_run", "按工作流 name 执行，可传 window 覆盖目标。genshin.editor 可用 archiveName 精确选档。执行可能切换焦点并输入，按 ok、steps 和终点页面复查。失败不会回滚。", false, new { name = TextField, window = TextField, process = TextField, title = TextField, archiveName = TextField }, "name"),
-        Declare("cage_qx","原神千星奇域和独立千星沙箱。先 inspect 查看 page 和 data.scene，使用 zones 选区。find 用 target 定位，可配 near、zone、region，scrolls>0 会发送滚轮。编辑和试玩用明确的前台 window。试玩临时上传须获准并传 allowTrialUpload，规则页核实后才能传 dismissRules。partySlots 仅用于空队，按候选列表位置从 1 起选 1–4 人。graph 的批量接线先 batchPlan，核对 data.blocked、revision 和 approval 后再 batch。review、patch、readback 操作项目内方案和 GIA。scenario 分段测试，verify 核验 GIL。页面操作检查 ok、submitted 和 data。文件核验看顶层结果。示例见 qx、playtest、graph、verify 主题。",false,
-            new { action=new { type="string", @enum=QxCommand.Actions }, window=TextField, whenPage=TextField,untilPage=TextField,
+        Declare("cage_qx","原神千星奇域和独立千星沙箱。importLevel 仅供导入新测试关，先到本地存档页，传 window、job、sha256、allowImport=true。转换有警告须先核对再传 acceptWarnings=true。提交后如未确认卡片请查看画面，不重复导入。先 inspect 查看 page 和 data.scene，使用 zones 选区。find 用 target 定位，可配 near、zone、region，scrolls>0 会发送滚轮。编辑和试玩用明确的前台 window。试玩临时上传须获准并传 allowTrialUpload，规则页核实后才能传 dismissRules。partySlots 仅用于空队，按候选列表位置从 1 起选 1–4 人。graph 的批量接线先 batchPlan，核对 data.blocked、revision 和 approval 后再 batch。review、patch、readback 操作项目内方案和 GIA。scenario 分段测试，verify 核验 GIL。页面操作检查 ok、submitted 和 data。文件核验看顶层结果。示例见 qx、playtest、graph、verify 主题。",false,
+            new { action=new { type="string", @enum=QxCommand.Actions }, job=TextField,sha256=TextField,allowImport=FlagField,acceptWarnings=FlagField,window=TextField, whenPage=TextField,untilPage=TextField,
                 target=TextField,value=TextField,region=RelativeRegion,zone=TextField,near=TextField,side=TextField,
                 direction=TextField,scrolls=DefaultRange(0,12,0),verifyRegion=RelativeRegion,verifyText=TextField,commit=FlagField,
                 zoom=DetailZoom,engine=Choice("auto","local","system"),contrast=FlagField,point=RelativePoint,toPoint=RelativePoint,holdMs=DelayMs,durationMs=GestureMs,
@@ -255,8 +255,21 @@ internal static class Mcp
         Declare(SetupCoach.Extensions,"实验性功能。配置双向扩展。status 查本机服务、授权范围和已安装扩展。api_config 改 port/autoStart，grant 传 client、scopes 和多 AI 的 worker，api_start/stop 启停，revoke 撤销。import 传无明文密钥的 config 对象，demo 导入内置示例，connect/disconnect、tools、share/unshare 按 provider 和 tool 操作。敏感操作返回 ticket 等本机确认，用 cage_doctor 的 approval 核对。开放后通过 cage_extension 使用。",false,
             new{action=Choice("status","open","api_config","grant","api_start","api_stop","revoke","import","demo",
                     "connect","disconnect","tools","share","unshare"),port=Range(1024,65535),autoStart=FlagField,
-                client=TextField,worker=TextField,scopes=new{type="array",maxItems=6,items=Choice("status","screen","control","audio","simulator","extensions")},
+                client=TextField,worker=TextField,scopes=new{type="array",maxItems=7,items=Choice("status","screen","control","audio","simulator","extensions","editor")},
                 config=new{type="object",additionalProperties=true},provider=TextField,tool=TextField,page=Choice("api","providers","help")},"action"),
+        Declare(SetupCoach.Studio,"主桌面 2D 创作，不控制其他程序。先 status，begin 请求用户批准，用同一连接 cage_doctor approval 核对 ticket，再查 mine。step 的 options 使用 cage_simulator 参数，先 inspect，写入带 revision，package 生成独立测试关。完成后必须 handoff，可传 play=true 打开内嵌试玩并交还用户。release 放弃控制，保留修改。暂停、接管、断线、空闲 90 秒会解锁。",false,
+            new{action=Choice("status","begin","step","handoff","release"),options=new{type="object",additionalProperties=true},play=FlagField},"action"),
+        Declare(SetupCoach.Lens,"主窗口 2D 模拟器同步预览。open 打开独立窗口，连接分身时跟随分身，否则使用本机编辑器。status 查就绪，frame 返回无损 PNG。point 用 x、y，circle 画外接矩形内的椭圆，arrow 从 x、y 指向 endX、endY。所有标记及 undo、clear 必须带最新 frame 的 source、width、height，坐标为原图像素。zoom 的 percent 为 0 适应或 25 到 400。close 只关预览。标记不写入工程。",false,
+            new{action=Choice("status","open","close","frame","point","circle","arrow","undo","clear","zoom"),
+                source=TextField,width=Range(1,32768),height=Range(1,32768),x=Range(0,32767),y=Range(0,32767),
+                endX=Range(0,32767),endY=Range(0,32767),percent=Range(0,400)},"action"),
+        Declare(SetupCoach.Maintenance,"主窗口维护。status 查询权限及更新状态，check_update 查询官方全量包和模块包可用性。open 打开诊断页。export 经本机确认后只导出脱敏 ZIP，绝不上传。admin_game 打开管理员重试入口，需用户核对原神路径并授权。update 打开选版确认，须先按提示断开 MCP。用 cage_doctor 的 approval 查询 ticket。",false,
+            new{action=Choice("status","check_update","open","export","admin_game","update")},"action"),
+        Declare(SetupCoach.Mas,"实验性本机 AUTO-MAS 接入。open 打开隐藏页。launch 经用户确认在本机选择并启动程序。status 检查本机服务，queues 查询已有队列。start 或 stop 传 queue 编号，仅对可手动运行的队列提交一次请求，必须由用户在主窗口确认，按 ticket 查 cage_doctor approval，再用 queues 核对。不接收脚本或账号。",false,
+            new{action=Choice("open","launch","status","queues","start","stop"),queue=TextField,port=Range(1024,65535)},"action"),
+        Declare(SetupCoach.Editor,"本机离线编辑器只读接入。status 查绑定，bind 传可信的 BetterUGC.exe、EditorInputDesk.exe 或 unity-player.json 绝对路径，bind 和 unbind 需本机确认。tools 列出可用查询，schema 传 tool 核对字段，query 传 tool 和 options。仅按白名单查询，先用 list_maps 获取当前工程。外部 API 需要 editor 授权且不能更改绑定。",false,
+            new{action=Choice("status","bind","unbind","tools","schema","query"),path=TextField,tool=TextField,
+                options=new {type="object",additionalProperties=true}},"action"),
         Declare(SetupCoach.Doctor,"无须连接分身。check 按 scope 只读检查工作台、协作、AI 会话、扩展和模拟器，区分可选组件与故障，按 findings 和 next 处理。guide 取教用户的短指引。approval 传 ticket 查询本连接的确认结果。ready 只针对已检查的项目，不能证明模型可用。不会自动修复、登录或调用外部模型。",true,
             new{action=Choice("check","guide","approval"),scope=Choice("all","desktop","team","ai","extensions","simulator"),ticket=TextField},"action"),
         Declare("cage_team", "status 查模式、在线成员、规则、申请和租约。单 AI 无需申请。多 AI 的 worker 用 request 说明 reason，可选 rule 和 seconds，再查 lease.worker 及有效期。cancel 撤回申请，renew 续期，release 释放。调度者可 grant、deny、revoke 和 save_rule。提交申请不等于获准操作。", false,
@@ -286,7 +299,7 @@ internal static class Mcp
                 !readOnly && name is not ("cage_audio_test" or "cage_audio_start" or "cage_audio_stop" or
                     "cage_capture_start" or "cage_capture_open" or "cage_launch" or "cage_transfer" or
                     "cage_shared_file" or "cage_window_layout" or "cage_window_switch"),
-                name is SetupCoach.Team or SetupCoach.Ai or SetupCoach.Extensions or "cage_simulator" or "cage_browser" or "cage_qx" or "cage_live" or "cage_operate" or
+                name is SetupCoach.Team or SetupCoach.Ai or SetupCoach.Extensions or SetupCoach.Mas or SetupCoach.Maintenance or SetupCoach.Lens or SetupCoach.Editor or SetupCoach.Studio or "cage_simulator" or "cage_browser" or "cage_qx" or "cage_live" or "cage_operate" or
                     "cage_launch" or "cage_input" or "cage_ui" or "cage_extension" or "cage_checkpoint" or
                     "cage_desktop_action" or "cage_genshin_open" or "cage_miliastra_open" or "cage_flow_run" or
                     "cage_workflow_run" or "cage_script" or "cage_assistant" or "cage_history" or "cage_capture_open" or
@@ -449,7 +462,7 @@ internal static class Mcp
                             if (actor.Role is "worker" or "coordinator") presence ??= KeepPresence(session, ()=>actor, stop.Token);
                             packet = Reply(id, new { protocolVersion = Versions.Contains(version) ? version : CurrentProtocol,
                                 capabilities = new { tools = new { }, resources = new { }, prompts = new { } },
-                                instructions = $"边看边做优先 cage_live。持续移动、试玩、实时转向和长按途中改键，先确认前台 window 和权限，再在同一连接 start → next → update → stop。只观察或执行已确定的短队列用 cage_operate。千星试玩用 playtest，编辑用 editor。条件等待代替固定休眠，不重发已提交的输入。先读 isError 和文本 JSON，按 ok、结果与实际画面确认。用 cage_tool_catalog 的 topic=index 查示例，tool 查参数，code 查错误处理。当前工具集 {profile}。{SetupCoach.Help}",
+                                instructions = $"本机 2D 创作用 cage_studio，先查 topic=studio_handoff。用户授权后独占操作，完成时 handoff 留下预览。边看边做优先 cage_live。持续移动、试玩、实时转向和长按途中改键，先确认前台 window 和权限，再在同一连接 start → next → update → stop。只观察或执行已确定的短队列用 cage_operate。千星试玩用 playtest，编辑用 editor。条件等待代替固定休眠，不重发已提交的输入。先读 isError 和文本 JSON，按 ok、结果与实际画面确认。用 cage_tool_catalog 的 topic=index 查示例，tool 查参数，code 查错误处理。当前工具集 {profile}。{SetupCoach.Help}",
                                 serverInfo = new { name = "CageUGC", version = Program.Version } });
                             break;
                         case "ping": packet = Reply(id, new { }); break;
@@ -669,8 +682,9 @@ internal static class Mcp
             case "cage_ugc_inspect": return ToolResult.From(Workspace.InspectAsset(settings, Str(args, "path") ?? ""));
             case "cage_settings": return ToolResult.From(settings);
             case "cage_diagnostics": return ToolResult.From(new { session = Sessions.Current,
+                elevated=Privileges.Elevated,adminRetry=AdminGame.Hint,report="主窗口 → 诊断与维护 → 导出诊断包并上报。仅由用户决定是否公开分享。",
                 active = Sessions.IsActive(Sessions.Current), settings = Store.Load().Problem ?? "ok",
-                ocrAvailable = File.Exists(Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe")),
+                ocrAvailable = File.Exists(AppPaths.Ocr),
                 browser = Workspace.Browser(settings), dumpcap = NetworkTools.Find(settings, "dumpcap"),
                 tshark = NetworkTools.Find(settings, "tshark"), game = Workspace.Game(settings),
                 version = Program.Version, data = Store.Root, research = ResearchScripts.Status(settings) });

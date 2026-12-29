@@ -79,6 +79,7 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key != System.Windows.Input.Key.Escape) return;
+            if (tourPopup?.IsOpen==true) { EndTour();e.Handled=true;return; }
             if (AnnouncementPopup.IsOpen) { AnnouncementPopup.IsOpen=false; e.Handled=true; return; }
             if (PageHost.Visibility == Visibility.Visible) { ClosePage(); e.Handled = true; }
             else if (focusedPreview) { FocusPreview(false); e.Handled = true; }
@@ -86,6 +87,10 @@ public partial class MainWindow : Window
         };
         WindowSizing.Attach(this);
         this.worker = worker;
+        if(worker)TourButton.Visibility=Visibility.Collapsed;
+        LocationChanged+=(_,_)=>EndTour();
+        SizeChanged+=(_,_)=>EndTour();
+        Closed+=(_,_)=>EndTour();
         this.oneClick = oneClick;
         this.migrate = migrate;
         this.quietStartup = quietStartup;
@@ -674,6 +679,8 @@ public partial class MainWindow : Window
                 previewAutomationDepth = 0;
             }
             int? target = worker ? Sessions.Current : TickView();
+            if(!worker && !adminBusy && viewing is int gameSession && AdminGame.Pending(gameSession))
+                _=RequestAdminGame();
             if(!worker&&focusedPreview&&WindowState!=WindowState.Minimized&&viewing is int session)
                 _=FocusStatus(session);
             if (worker)
@@ -1104,6 +1111,20 @@ public partial class MainWindow : Window
         return dialog;
     }
 
+    private bool adminBusy;
+    private async Task RequestAdminGame()
+    {
+        if(adminBusy || worker)return;
+        adminBusy=true;
+        try
+        {
+            if(viewing is not int session)throw new CageException("CG103","请先连接本机分身并打开工作台。");
+            await AdminGame.Start(this,session);
+        }
+        catch(Exception error){if(!closing)Report(error,"CG217");}
+        finally{adminBusy=false;}
+    }
+
     private async Task OpenGame()
     {
         var current = settings;
@@ -1113,9 +1134,18 @@ public partial class MainWindow : Window
         if (plan.Warning != null && (choice = ConfirmGamePath(plan)) == null) return;
         Notice("正在检查原神窗口，最多等待 35 秒。请勿重复启动。");
         var token = close.Token;
-        var result = await Task.Run(() => GameLaunch.Start(current, plan, choice, token), token);
+        bool Retry(string code,bool existing) => AdminGame.CanRetry(code,existing,choice=="launcher") &&
+            Ui.Confirm(this,"尝试管理员启动","普通启动未成功。部分电脑需要管理员权限，也可能是游戏文件或驱动异常。发送请求后，请在主桌面核对路径并确认授权。","到主桌面确认","取消");
+        GameLaunch.Result result;
+        try{result=await Task.Run(() => GameLaunch.Start(current, plan, choice, token), token);}
+        catch(CageException error) when(error.Code=="CG207")
+        {
+            if(!closing && Retry(error.Code,false)){AdminGame.Notify(Sessions.Current);Notice(AdminGame.Hint);return;}
+            throw;
+        }
         if (closing) return;
         Notice(result.Ok ? result.Message : result.Code + " · " + result.Message);
+        if(!result.Ok && Retry(result.Code,result.Existing)){AdminGame.Notify(Sessions.Current);return;}
         if (!result.Ok) Ui.Alert(this, "尚未确认原神启动", result.Message, AlertKind.Warning);
     }
 
@@ -1198,7 +1228,7 @@ public partial class MainWindow : Window
     private void CopyMcp(object sender, RoutedEventArgs e)
     {
         if (TeamOptions.Load().Enabled) { OpenCollaboration(sender, e); return; }
-        var config = new { mcpServers = new { cageugc = new { command = Path.Combine(AppContext.BaseDirectory, "CageUGC.exe"),
+        var config = new { mcpServers = new { cageugc = new { command = AppPaths.Mcp,
             args = new[] { "mcp", "--auto" } } } };
         Clipboard.SetText(JsonSerializer.Serialize(config, Store.Json));
         Notice("已复制 CageUGC MCP 配置。AI 会连接本机 CageUGC 工作台。");
@@ -1296,7 +1326,7 @@ public partial class MainWindow : Window
             }
             return ToolResult.From(new { session = viewing, connecting = rdp is not null && !viewing.HasValue,
                 control = ControlMode.IsChecked == true, busy = launching, notice = Status.Text,
-                viewerPid = Environment.ProcessId, minimized = WindowState == WindowState.Minimized,
+                viewerPid = Environment.ProcessId, viewerElevated=Privileges.Elevated, minimized = WindowState == WindowState.Minimized,
                 focusedPreview, topmost = Topmost, autoMinimize = settings.AutoMinimizeOnOperation && !focusedPreview,
                 audioGuard = quietViewer?.Muted, audioRoute = quietViewer!=null ? "monitor" : rdp==null ? "disconnected" : settings.Audio ? "playback" : "off" });
         }, DispatcherPriority.Normal, stop).Task;
@@ -1559,11 +1589,11 @@ public partial class MainWindow : Window
     }
 
     internal bool RestoringUpdate {get;private set;}
-    private bool UpdateBlocked()=>reviewQueue?.Busy==true || SimulatorWindow.Running || StudioUpdates.Busy || simulatorPage?.Busy==true || codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppContext.BaseDirectory, Environment.ProcessId);
+    private bool UpdateBlocked()=>reviewQueue?.Busy==true || SimulatorWindow.Running || StudioUpdates.Busy || simulatorPage?.Busy==true || codePage?.Running == true || LogoutTarget() != null || ReleaseUpdate.OtherProcesses(AppPaths.Root, Environment.ProcessId);
     private async Task RestoreUpdate()
     {
         if(checkingUpdate||worker||closing||AppUpdates.Busy)return;
-        string root=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        string root=Path.TrimEndingDirectorySeparator(AppPaths.Root);
         var point=UpdateTransaction.Read(root,Program.Version);
         if(point==null||UpdateBlocked())
         {
@@ -1615,11 +1645,28 @@ public partial class MainWindow : Window
                 Ui.Alert(this, "软件更新", "请先保存工作，等待模拟器更新或拼图任务结束，并退出分身、AI 会话和本安装目录的 MCP 连接，再安装更新。");
                 return;
             }
-            if (!Ui.Confirm(this, "安装软件更新", $"从 GitHub 下载 CageUGC {release.Version}。校验成功后关闭并重新打开工作台，本机数据保留。", "下载并安装", "稍后")) return;
+            bool modular=false;
+            if(release.Modular)
+            {
+                var dialog=Ui.AlertWindow(this,"安装 CageUGC "+release.Version,
+                    "模块更新只下载有变化或损坏的模块。全量更新下载完整安装包。两种方式都会校验文件并保留本机数据，安装后自动重启。",AlertKind.Warning,out var actions);
+                void Add(string title,bool useModules)
+                {
+                    var button=Ui.DialogButton(title,useModules);
+                    button.Click+=(_,_)=>{modular=useModules;dialog.DialogResult=true;};
+                    actions.Children.Add(button);
+                }
+                var cancel=Ui.DialogButton("稍后",false);
+                cancel.Click+=(_,_)=>dialog.DialogResult=false;
+                actions.Children.Add(cancel);
+                Add("全量更新",false);Add("模块更新",true);
+                if(dialog.ShowDialog()!=true)return;
+            }
+            else if (!Ui.Confirm(this, "安装软件更新", $"从 GitHub 下载 CageUGC {release.Version}。校验成功后关闭并重新打开工作台，本机数据保留。", "下载并安装", "稍后")) return;
             downloadingUpdate = true;
             updateStatus = "正在下载并校验更新包。";
             ShowUpdateStatus();
-            string payload = await ReleaseUpdate.Stage(release, progress.Token,progress);
+            string payload = modular ? await ReleaseUpdate.StageModules(release,progress.Token,progress) : await ReleaseUpdate.Stage(release, progress.Token,progress);
             progress.Token.ThrowIfCancellationRequested();
             if (closing) return;
             if (UpdateBlocked())
@@ -1721,7 +1768,10 @@ public partial class MainWindow : Window
         var location = GameLocation.Resolve(options.Settings.Game);
         if (location.Warning != null) lines.Add("原神路径提醒 · " + location.Warning);
         if (location.Game != null) lines.Add("原神主程序 " + location.Game);
-        lines.Add(File.Exists(Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe")) ? "Windows OCR 组件已安装。" : "CG307 · OCR 组件缺失。");
+        lines.Add(File.Exists(AppPaths.Ocr) ? "Windows OCR 组件已安装。" : "CG307 · OCR 组件缺失。");
+        lines.Add($"工作台权限 · {(Privileges.Elevated?"管理员":"普通用户")}");
+        lines.Add(AdminGame.Hint);
+        lines.Add("导出仅保存到本机。包含系统及硬件概况、组件、权限和错误码。确认后可打开 GitHub 手动上报。");
         string report = string.Join(Environment.NewLine, lines);
         try
         {
@@ -1730,10 +1780,12 @@ public partial class MainWindow : Window
         }
         catch (Exception error) { Report(error, "CG402"); }
         var panel = Ui.Page("诊断与修复", "检查当前 Windows 会话、CageUGC 设置和运行组件。");
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+        var tools = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new(0, 10, 0, 0) };
         DockPanel.SetDock(tools, Dock.Bottom);
         panel.Children.Add(tools);
+        Ui.Style(SettingsWindow.Action(tools,"导出诊断包并上报",()=>_=ErrorReport.Export(this)),"Primary");
+        SettingsWindow.Action(tools,"管理员启动原神",()=>_=RequestAdminGame());
         SettingsWindow.Action(tools, "复制报告", () => Clipboard.SetText(report));
         if (options.Problem is not null)
             Ui.Style(SettingsWindow.Action(tools, "恢复备份或默认设置", () =>
@@ -1827,12 +1879,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            if (simulatorPage == null)
-            {
-                simulatorPage = new SimulatorPage(this, worker, () => viewing, () => SelectView(HomeView.Desktop),StudioUpdates);
-                Ui.EmbedPage(simulatorPage.Root);
-                SimulatorHost.Content = simulatorPage.Root;
-            }
+            EnsureSimulatorPage();
             SelectView(HomeView.Simulator);
         }
         catch(Exception error){Ui.Alert(this,"2D 模拟器",CageException.From(error).Display,AlertKind.Warning);}

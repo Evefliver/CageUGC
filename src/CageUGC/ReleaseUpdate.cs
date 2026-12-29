@@ -13,7 +13,7 @@ internal static class ReleaseUpdate
     private static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     private const long MaxArchiveBytes = 1024L * 1024 * 1024;
 
-    internal sealed record Release(Version Version, string Package, Uri Zip, Uri Checksum);
+    internal sealed record Release(Version Version, string Package, Uri Zip, Uri Checksum, bool Modular=false);
 
     internal static async Task<Release?> Check(CancellationToken stop)
     {
@@ -42,7 +42,16 @@ internal static class ReleaseUpdate
                 throw new CageException("CG850", $"GitHub 发行版缺少可验证的 {name}。");
             return new Uri(url);
         }
-        return new(available, package, Asset(package + ".zip"), Asset(package + ".zip.sha256"));
+        var zip=Asset(package+".zip");
+        var sha=Asset(package+".zip.sha256");
+        bool modular=true;
+        try
+        {
+            Asset(package+".modules.json");Asset(package+".modules.json.sha256");
+            foreach(string id in ModuleUpdate.Ids)Asset(package+"."+id+".zip");
+        }
+        catch(CageException){modular=false;}
+        return new(available, package, zip, sha, modular);
     }
 
     internal static string ReadChecksum(string value, string file)
@@ -99,7 +108,7 @@ internal static class ReleaseUpdate
         }
     }
 
-    internal static void Extract(string archive, string payload, string package, CancellationToken stop, IProgress<UpdateStep>? progress=null)
+    internal static void Extract(string archive, string payload, string package, CancellationToken stop, IProgress<UpdateStep>? progress=null, bool part=false)
     {
         using var zip = ZipFile.OpenRead(archive);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -138,9 +147,13 @@ internal static class ReleaseUpdate
                 progress?.Report(new("解压并检查文件",extracted,entries.Count,"项"));
         }
         if(entries.Count>0)progress?.Report(new("解压并检查文件",entries.Count,entries.Count,"项"));
+        if(part)return;
         foreach (string required in new[] { "CageUGC.exe", "CageUGC.dll", "CageUGC.deps.json", "CageUGC.runtimeconfig.json" })
             if (!seen.Contains(required)) throw new IOException($"更新包缺少 {required}。");
     }
+
+    internal static Task<string> StageModules(Release release,CancellationToken stop,IProgress<UpdateStep>? progress=null)=>
+        Task.Run(()=>ModuleUpdate.Stage(Http,release,AppPaths.Root,progress,stop),stop);
 
     internal static void ValidateRelative(string relative)
     {
@@ -162,16 +175,17 @@ internal static class ReleaseUpdate
             UseShellExecute = false, WorkingDirectory = payload, CreateNoWindow = true
         };
         start.ArgumentList.Add(restore?"--restore-update":"--install-update");
-        start.ArgumentList.Add(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory));
+        start.ArgumentList.Add(Path.TrimEndingDirectorySeparator(AppPaths.Root));
         start.ArgumentList.Add(Environment.ProcessId.ToString());
         using var process = Process.Start(start) ?? throw new IOException("无法启动更新程序。");
     }
 
     internal static bool OtherProcesses(string root, int ignore)
     {
-        string executable = Path.Combine(root, "CageUGC.exe");
-        foreach (var running in Process.GetProcessesByName("CageUGC"))
+        foreach (var name in new[] { "CageUGC", "CageUGC.Mcp" })
+        foreach (var running in Process.GetProcessesByName(name))
         {
+            string executable = Path.Combine(root, name+".exe");
             using (running)
             {
                 try

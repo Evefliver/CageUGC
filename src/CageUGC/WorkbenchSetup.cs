@@ -43,6 +43,42 @@ public partial class MainWindow
             if(checkingUpdate&&downloadingUpdate)throw Bad("软件正在更新，请稍后再试。");
             if(Reviews.Busy)throw Bad("请先完成主工作台中正在等待的确认。");
         }
+        if(name==Studio)
+        {
+            if(action=="status")return ToolResult.From(new{ok=true,protectedEditor=StudioGuard.Active,mine=StudioGuard.Owns(actor),
+                running=SimulatorWindow.Running,installed=SimulatorPackages.Read().Active?.Ready==true});
+            if(action=="begin")
+            {
+                Fields(a);
+                if(StudioGuard.Active||Privileges.Elevated)throw Bad("请使用普通权限并等待上次编辑结束。");
+                if(SimulatorPackages.Read().Active?.Ready!=true)throw Bad("请先在「工作台 → 2D 模拟器」安装模拟器。");
+                int requester=StudioGuard.Caller.Value;
+                if(requester<=0)throw Bad("无法核对编辑请求来源。");
+                return ToolResult.From(Reviews.Ask(actor,"让 AI 使用本机 2D 编辑器",
+                    "AI 将在本机编辑器中查看、编辑、保存或试玩当前工程。请先保存重要修改。蓝边期间可点「立即接管」，本次授权不包含原神导入或上传。","允许本轮编辑",async token=>{
+                    using var peer=System.Diagnostics.Process.GetProcessById(requester);
+                    if(peer.HasExited)throw Bad("连接已结束。");
+                    var editor=await SimulatorWindow.Open(token);
+                    if(peer.HasExited)throw Bad("连接已结束。");
+                    StudioGuard.Begin(editor,actor,requester);
+                    return "已保护本机编辑器。用 step 传 options，完成后 handoff。";
+                }));
+            }
+            if(action=="release")
+            {
+                if(!StudioGuard.Owns(actor))throw Bad("本连接未持有编辑权。");
+                StudioGuard.Stop();return ToolResult.From(new{ok=true,released=true});
+            }
+            return await StudioGuard.Step(actor,a,stop);
+        }
+        if(name==Editor)return await BetterBridge.Execute(actor,a,Reviews,stop);
+        if(name==Mas)return await MasTool(actor,a,action,stop);
+        if(name==Maintenance)return await Maintain(actor,a,action,stop);
+        if(name==Lens)
+        {
+            EnsureSimulatorPage();
+            return await simulatorPage!.LensCommand(a,stop);
+        }
         if(name==Team)
         {
             if(action=="open"){Fields(a);OpenTeamPage(3);return ToolResult.From(new{ok=true,opened=true});}
@@ -110,7 +146,7 @@ public partial class MainWindow
                 else if(child==null||viewing!=child)Add("desktop","idle","主窗口未连接分身画面。","需要分身时再用 cage_connection 的 prepare，检查 ready。");
                 facts["desktop"]=new{enabled,paused,connected=viewing.HasValue,control=ControlMode.IsChecked==true,
                     focusedPreview,settingsReadable=config.Problem==null,
-                    ocrHelper=File.Exists(Path.Combine(AppContext.BaseDirectory,"CageUGC.Ocr.exe")),
+                    ocrHelper=File.Exists(AppPaths.Ocr),
                     browser=Workspace.Browser(config.Settings)!=null,game=File.Exists(Workspace.Game(config.Settings))};
             }
             catch(Exception){Add("desktop","unknown","尚未确认 Windows 会话状态。","请在「诊断与维护」核对系统会话和权限。");}

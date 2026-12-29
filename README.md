@@ -5,15 +5,30 @@
 
 CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在分身里运行，在主桌面查看画面、接管键鼠或暂停 AI。工作台也提供《原神》千星奇域的编辑和试玩工具。
 
-[下载 Windows x64 版](https://github.com/Evefliver/CageUGC/releases/latest) · [使用说明](docs/DESKTOP-1.2.1.md) · [MCP 工具目录](docs/MCP-TOOLS.md) · [版本记录](https://github.com/Evefliver/CageUGC/releases)
+[下载 Windows x64 版](https://github.com/Evefliver/CageUGC/releases/latest) · [使用说明](docs/DESKTOP-1.3.0.md) · [MCP 工具目录](docs/MCP-TOOLS.md) · [版本记录](https://github.com/Evefliver/CageUGC/releases)
+
+## 1.3.0 更新
+
+在“工作台 → 2D 模拟器”打开工程。想试试 AI 辅助创作，可以把这句话发给已连接的 AI。
+
+> 新建一张计分面板，保留当前工程。做完后在 2D 编辑器里打开试玩，把控制权交给我。
+
+- **AI 辅助创作**　确认授权后，本机编辑器会亮起蓝框。点浮窗的“立即接管”或按 Esc 随时接手。其他窗口照常使用。
+- **独立预览与圈点**　按原大查看画面，放大细节，圈出要改的位置。标记会同步到编辑器，不会写入工程。
+- **千星奇域试玩**　绑定离线编辑器后，点“生成试玩包”，用工程副本生成独立的超限测试关。点标题栏的“新手引导”查看导入步骤。
+- **原神启动**　部分电脑需要管理员权限。普通启动失败时，确认游戏已退出，再到“诊断与维护”点“管理员启动原神”。
+- **MCP 连接**　修复了管理员模式下的连接问题。若仍提示 CG111，请在主窗口重新复制 MCP 配置，改用同目录的 `CageUGC.Mcp.exe`。
+- **问题反馈**　在“诊断与维护”导出诊断包。文件保存在本机，检查内容后再决定是否分享。
+
+[查看发布说明](docs/RELEASE-1.3.0.md) · [查看试玩步骤和排障方法](docs/DESKTOP-1.3.0.md)
 
 ## 安装与更新
 
-保存工作后，退出分身并断开使用本安装目录的 MCP 客户端。在 1.2.0 中，打开“设置 → 关于软件”检查更新。在 1.1.0 中，点左栏的“软件更新”。确认后，程序会下载更新包、校验文件并重启。原目录下的 `Data` 会保留。
+**从 1.2.1 升级**　保存工作，注销分身，断开使用本安装目录的 MCP 客户端。打开“设置 → 关于软件”，检查更新并确认安装。程序会下载完整安装包，校验后自动重启，保留 `Data` 中的设置和工程。1.2.0 的入口相同。1.1.0 的入口在左栏“软件更新”。
 
 升级后首次打开主窗口时，CageUGC 会弹出本版公告。以后点标题栏的“公告”可重看。检查更新和使用说明都在“设置 → 关于软件”。
 
-首次安装时，请下载发布页的 `CageUGC-1.2.1-win-x64.zip`。把完整目录解压到你有写入权限的位置，运行 `CageUGC.exe`。安装包已包含 .NET 10 运行时。GitHub 自动生成的源码压缩包需要自行编译。
+首次安装时，请下载发布页的 `CageUGC-1.3.0-win-x64.zip`。把完整目录解压到你有写入权限的位置，运行 `CageUGC.exe`。安装包已包含 .NET 10 运行时。GitHub 自动生成的源码压缩包需要自行编译。
 
 ## 连接分身
 
@@ -46,12 +61,13 @@ CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在�
 
 > 帮我安排两个工作成员，一个编辑千星关卡，一个负责试玩。先检查已有配置，保留原来的分工。需要登录或授权时告诉我。
 
-完整模式有 78 个 MCP 工具。精简模式 `core` 有 26 个，千星模式 `qx` 有 45 个。客户端可以用 `cage_tool_catalog` 查询参数和示例。
+完整模式有 83 个 MCP 工具。精简模式 `core` 有 27 个，千星模式 `qx` 有 49 个。客户端可以用 `cage_tool_catalog` 查询参数和示例。
 
 | 任务 | 工具与说明 |
 | --- | --- |
 | 实时观察、换键和停止 | `cage_live`，参见[连续操控](docs/CONTROL-1.2.0.md) |
 | 执行短动作、检查窗口 | `cage_operate`、`cage_ui` 和 `cage_window_view` |
+| 2D 创作、圈点与交还 | `cage_studio` 和 `cage_simulator_view`，参见[2D 模拟器](docs/DESKTOP-1.3.0.md#2d-模拟器) |
 | 千星编辑、试玩和测试 | `cage_qx`、`cage_simulator` 和 `cage_checkpoint` |
 | 配置协作、分配任务 | `cage_team_setup`、`cage_team` 和 `cage_shared`，参见[协作协议](PROTOCOL.md) |
 | 接入服务和排查问题 | `cage_ai_sessions`、`cage_extension_setup` 和 `cage_doctor`，参见[接入说明](docs/API-1.2.0.md) |
@@ -62,6 +78,7 @@ CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在�
 
 以下功能只在部分环境或样本上验证过。请先用测试项目或存档副本试用。
 
+- **2D 工程转试玩包**。已在千星奇域的超限测试关中核对文字显示。复杂脚本、多人同步和服务端规则仍需逐项验证。
 - **语音指令**。在“多 AI 协作 → AI 会话 → 本机指令”中点击语音输入。程序用 Windows 简体中文语音识别填写预设指令。核对后点“执行任务”，程序才会操作分身。
 - **扩展**。本机应用程序接口（API）可以向其他程序开放指定功能。CageUGC 也可以接入外部 MCP 或 HTTP 工具。只连接你信任的程序，按需授权。
 - **AI 会话自动配置**。AI 可以准备草稿、关联成员和切换模型。不同供应商的登录方式和模型支持范围有差异。发送任务可能消耗模型额度。
@@ -85,7 +102,9 @@ dotnet run --project tests/CageUGC.Tests.csproj -c Release
 pwsh -File tools/Build-Release.ps1
 ```
 
-脚本编译窗口捕获组件和语音、文字识别助手，校验 T3 Code 归档，再从固定提交构建图元工具。生成的 ZIP 和 SHA-256 校验文件位于 `artifacts/release`。再次构建同一版本时，请用 `-OutputRoot` 指定新目录。
+默认生成全量包、五个模块包和校验清单。只发布全量包时，给打包脚本加 `-UpdateMode Full`。推送版本标签默认发布两种更新方式。手动运行 Release 工作流时，在 `update_mode` 选 `Full` 或 `Modular`。
+
+脚本编译 Rust 计算组件、窗口捕获组件和语音、文字识别助手，校验 T3 Code 归档，再从固定提交构建图元工具。生成的 ZIP 和 SHA-256 校验文件位于 `artifacts/release`。再次构建同一版本时，请用 `-OutputRoot` 指定新目录。
 
 更多资料见[测试说明](tests/README.md)、[键鼠与专注预览](docs/INPUT-1.1.0.md)、[分身音频](docs/AUDIO-0.8.1.md)和[历史版本说明](https://github.com/Evefliver/CageUGC/blob/v1.1.0/README.md)。
 

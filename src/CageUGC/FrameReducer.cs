@@ -44,11 +44,39 @@ internal static class FrameReducer
         return (rb>>8 & 0xff00ffu)|(green>>8 & 0xff00u);
     }
 
-    internal static unsafe void Draw(Bitmap source,Rectangle crop,Bitmap destination,Rectangle target)
+    [System.Runtime.InteropServices.DllImport("CageUGC.Compute.dll", ExactSpelling=true)]
+    private static extern int cage_half_bgra_v1(IntPtr src,int ss,IntPtr dst,int ds,int width,int height);
+
+    private static int unavailable;
+    internal static bool Half(Bitmap source, Rectangle crop, Bitmap destination, Rectangle target)
+    {
+        if(target.Width<1 || target.Height<1 || Volatile.Read(ref unavailable)!=0 || crop.Width!=target.Width*2 || crop.Height!=target.Height*2 ||
+           ReferenceEquals(source,destination)) return false;
+        try
+        {
+            var src=source.LockBits(crop,ImageLockMode.ReadOnly,PixelFormat.Format32bppRgb);
+            try
+            {
+                var dst=destination.LockBits(target,ImageLockMode.WriteOnly,PixelFormat.Format32bppRgb);
+                try{return cage_half_bgra_v1(src.Scan0,src.Stride,dst.Scan0,dst.Stride,target.Width,target.Height)==1;}
+                finally{ destination.UnlockBits(dst); }
+            }
+            finally{ source.UnlockBits(src); }
+        }
+        catch(Exception e) when(e is DllNotFoundException or BadImageFormatException or EntryPointNotFoundException)
+        {
+            Interlocked.Exchange(ref unavailable,1);
+            Store.Log("warning","CG871","计算组件不可用，已改用托管缩放。");
+            return false;
+        }
+    }
+
+    internal static unsafe void Draw(Bitmap source,Rectangle crop,Bitmap destination,Rectangle target,bool managedOnly=false)
     {
         if(crop.Width<target.Width || crop.Height<target.Height || target.Width<1 || target.Height<1 ||
             !new Rectangle(Point.Empty,source.Size).Contains(crop) || !new Rectangle(Point.Empty,destination.Size).Contains(target))
             throw new ArgumentException("缩略图区域无效。");
+        if(!managedOnly && Half(source,crop,destination,target))return;
         int w=target.Width,h=target.Height;
         var cols=Build(crop.Width,w);
         var rows=Build(crop.Height,h);

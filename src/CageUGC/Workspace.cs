@@ -67,7 +67,7 @@ internal static class Workspace
         var display=GameDisplay.Current(settings.GameWidth);
         int width=display.Width;
         return Run(path, ["-screen-fullscreen", "0", "-screen-width", width.ToString(),
-            "-screen-height", display.Height.ToString()], shell: false, runAsInvoker: true, display: display);
+            "-screen-height", display.Height.ToString()], shell: false, runAsInvoker: !Privileges.Elevated, display: display);
     }
 
     private static object LaunchBrowser(Settings settings)
@@ -121,6 +121,7 @@ internal static class Workspace
         // requireAdministrator YuanShen.exe fails with Win32 50, and CreateProcess with no
         // elevation gives 740. The standard app-compat RUNASINVOKER layer starts the game as
         // the current user; Genshin 7.3 runs its full UI/editor in this mode in a child session.
+        if (display!=null && !runAsInvoker)start.Environment.Remove("__COMPAT_LAYER");
         if (runAsInvoker)
         {
             start.UseShellExecute = false;
@@ -141,7 +142,9 @@ internal static class Workspace
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         { throw new CageException("CG207", "已取消 Windows 授权。", error); }
         catch (Win32Exception error) when (error.NativeErrorCode == 740)
-        { throw new CageException("CG207", "该程序需要管理员权限。请在分身内使用官方启动入口。", error); }
+        { throw new CageException("CG207", "该程序需要管理员权限。"+(display==null?"请在分身内使用官方启动入口。":AdminGame.Hint), error); }
+        catch (Win32Exception error) when (display!=null && error.NativeErrorCode is 5 or 50)
+        { throw new CageException("CG207",error.Message+" "+AdminGame.Hint,error); }
         catch (Win32Exception error) { throw CageException.From(error, "CG206"); }
     }
 

@@ -29,7 +29,9 @@ internal static class SetupEndpoint
         }
     }
 
-    internal static bool Inspect(string name,string action)=>name==Doctor||name==Team&&action is "status" or "plan"||
+    internal static bool Inspect(string name,string action)=>name==Studio&&action is "status" or "release" || name==Lens&&action is "frame" or "status" ||
+        name==Maintenance&&action is "status" or "check_update" || name==Editor&&BetterBridge.ReadOnly(action) ||
+        name==Mas&&action is "status" or "queues" || name==Doctor||name==Team&&action is "status" or "plan"||
         name==Extensions&&action is "status" or "tools"||name==Ai&&action is "status" or "threads";
     internal static async Task<ToolResult> Dispatch(CageActor actor,JsonElement request,
         Func<CageActor,JsonElement,CancellationToken,Task<ToolResult>> handler,CancellationToken stop)
@@ -46,7 +48,7 @@ internal static class SetupEndpoint
             return ToolResult.From(new{ok=true,ready=false,viewer=true,findings=new[]{new{code=e.Code,state="blocked",issue=e.Message}},
                 next="请用户在「多 AI 协作 › 连接与调度」核对当前角色与客户端配置。不要清空数据。"});
         }
-        if(actor.Role=="worker"&&!(name==Doctor||name==Team&&action is "status" or "plan"))
+        if(actor.Role=="worker"&&!(name==Editor&&BetterBridge.ReadOnly(action)||name==Doctor||name==Team&&action is "status" or "plan"))
             throw new CageException("CG803","此操作需要单 AI 或已认证的外部调度者。工作 AI 只能查协作状态、预演和诊断。");
         if(DesktopProtection.Paused&&!Inspect(name,action))throw new CageException("CG310","AI 已暂停，配置未改变。");
         stop.ThrowIfCancellationRequested();

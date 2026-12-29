@@ -60,12 +60,12 @@ internal static class ResearchScripts
             return ToolResult.From(new { ok = false, script = check.Name, code = "CG353", message = "缺少 Python 或 Miliastra-Tools。",
                 dependencies = Status(settings), recovery = new { tool = "cage_diagnostics" } });
 
-        string script = Path.Combine(AppContext.BaseDirectory, "ResearchScripts", check.File);
+        string script = Path.Combine(AppPaths.Resources,"ResearchScripts", check.File);
         if (!File.Exists(script)) throw new CageException("CG353", "发布包缺少 GIL 核验脚本。");
         var start = new ProcessStartInfo(python)
         {
             CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
-            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = AppContext.BaseDirectory
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, WorkingDirectory = AppPaths.Root
         };
         foreach (string value in new[] { "-I", "-B", "-X", "utf8", script, gil, toolsPath, expected }) start.ArgumentList.Add(value);
         using var process = Process.Start(start) ?? throw new CageException("CG353", "无法启动 GIL 核验。");

@@ -10,6 +10,11 @@ on:
         description: Existing tag to build and publish (for example v1.0.0)
         required: true
         type: string
+      update_mode:
+        description: Full ZIP only, or full ZIP plus module updates
+        type: choice
+        options: [Modular, Full]
+        default: Modular
       notes_highlight:
         description: Optional release-specific Markdown notes block placed at the top of the release notes
         required: false
@@ -27,6 +32,7 @@ jobs:
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
+      CAGE_UPDATE_MODE: ${{ inputs.update_mode || 'Modular' }}
     steps:
       - name: Resolve release tag
         id: resolve-tag
@@ -139,7 +145,7 @@ jobs:
         run: |
           $wrapperBody = @'
             $ErrorActionPreference = 'Stop'
-            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\Build-Release.ps1') -OutputRoot (Join-Path $env:GITHUB_WORKSPACE 'artifacts\release') -Configuration Release -UpdateMode $env:CAGE_UPDATE_MODE
             if ($LASTEXITCODE -ne 0) { throw "Build-Release.ps1 returned exit code $LASTEXITCODE" }
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-package.ps1')
@@ -166,7 +172,7 @@ jobs:
             if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory leaked into zip' }
             if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing 使用声明.md' }
             $expectedNativeHash = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\obj\QxWindowCapture.dll') -Algorithm SHA256).Hash
-            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
+            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'Modules\Capture\CageUGC.Capture.dll') -Algorithm SHA256).Hash
             if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged native DLL hash mismatch' }
             $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion
             if (-not $ver.StartsWith($version)) { throw "Unexpected ProductVersion $ver" }
@@ -205,6 +211,14 @@ jobs:
             $zip = Join-Path $env:GITHUB_WORKSPACE ("artifacts\release\CageUGC-" + $version + "-win-x64.zip")
             $shaFile = "$zip.sha256"
             if (-not (Test-Path -LiteralPath $zip)) { throw "Built zip missing: $zip" }
+            $assets = @($zip, $shaFile)
+            if ($env:CAGE_UPDATE_MODE -eq 'Modular') {
+              $base = $zip.Substring(0,$zip.Length-4)
+              foreach ($suffix in @('modules.json','modules.json.sha256','Core.zip','Runtime.zip','Resources.zip','Graphics.zip','Studio.zip')) {
+                if (!(Test-Path -LiteralPath "$base.$suffix")) { throw "Missing module asset $suffix" }
+                $assets += "$base.$suffix"
+              }
+            }
             $sha = (Get-Content $shaFile -Raw).Trim().Split(' ')[0]
             $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
             & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -PackageVersion $version -ExtraNotes $env:EXTRA_NOTES -OutputPath $notesFile
@@ -217,12 +231,12 @@ jobs:
             $ErrorActionPreference = 'Stop'
 
             if ($exists) {
-              & gh release upload $tag $zip $shaFile --repo "${{ github.repository }}" --clobber
+              & gh release upload $tag @assets --repo "${{ github.repository }}" --clobber
               if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
               & gh release edit $tag --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --draft=false --prerelease=false --latest
               if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
             } else {
-              & gh release create $tag $zip $shaFile --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --latest --verify-tag
+              & gh release create $tag @assets --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --latest --verify-tag
               if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
             }
           '@

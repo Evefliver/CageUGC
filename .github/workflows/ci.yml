@@ -160,7 +160,7 @@ jobs:
             if (-not (Test-Path -LiteralPath (Join-Path $pkg '使用声明.md'))) { throw 'Package missing usage notice' }
 
             $expectedNativeHash = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'src\CageUGC\obj\QxWindowCapture.dll') -Algorithm SHA256).Hash
-            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'QxWindowCapture.dll') -Algorithm SHA256).Hash
+            $packagedNativeHash = (Get-FileHash (Join-Path $pkg 'Modules\Capture\CageUGC.Capture.dll') -Algorithm SHA256).Hash
             if ($expectedNativeHash -ne $packagedNativeHash) { throw 'Packaged QxWindowCapture.dll differs from source-built DLL' }
 
             $ver = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion

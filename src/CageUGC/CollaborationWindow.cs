@@ -250,8 +250,8 @@ internal static class CollaborationWindow
         var voice=SettingsWindow.Action(taskActions,"语音输入（实验性）",async ()=>await Execute(async ()=>
         {
             ShowMessage("正在听取一条本机指令，请说出列表中的任务…");
-            string heard=await StudioProcess.Execute(Path.Combine(AppContext.BaseDirectory,"CageUGC.Voice.exe"),
-                AppContext.BaseDirectory,["--listen",..BuiltInAssistant.Examples],stop.Token,12);
+            string heard=await StudioProcess.Execute(AppPaths.Voice,
+                AppPaths.Root,["--listen",..BuiltInAssistant.Examples],stop.Token,12);
             if(heard is "" or "no-language" or "no-match" or "unavailable")
             {
                 ShowMessage(heard=="no-match"?"没有听清，请选择或输入指令。":"请检查 Windows 简体中文语音识别和麦克风权限。也可直接输入。",true);
@@ -380,7 +380,7 @@ internal static class CollaborationWindow
         {
             var entry = new Dictionary<string, object>
             {
-                ["command"] = Path.Combine(AppContext.BaseDirectory, "CageUGC.exe"),
+                ["command"] = AppPaths.Mcp,
                 ["args"] = new[] { "mcp", "--auto" }
             };
             if (id is not null && role is not null && key is not null)

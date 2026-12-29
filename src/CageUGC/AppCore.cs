@@ -17,6 +17,12 @@ internal static class Program
     {
         try
         {
+            AppPaths.BindNative();
+            if(args is ["--admin-game",var gameSession] && int.TryParse(gameSession,out int child))
+                return AdminGame.Helper(child);
+            if(args is ["--mcp-consent",var id,var pid] && Guid.TryParseExact(id,"N",out _) && int.TryParse(pid,out var parentPid))
+                return SessionPipe.ConsentHost(id,parentPid).GetAwaiter().GetResult();
+            SessionPipe.CanRelay=args.FirstOrDefault()=="mcp" && Sessions.Current == Sessions.Console;
             if (args is ["--install-update" or "--restore-update", var root, var existingPid] && int.TryParse(existingPid, out int parentId) && parentId > 0)
                 return InstallerWindow.Run(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)),parentId,args[0]=="--restore-update");
             if(args is ["--update-probe",var build])return InstallerWindow.Probe(build);
@@ -34,7 +40,7 @@ internal static class Program
                     console = Sessions.Console,
                     isRemote = Sessions.IsWorkSession(Sessions.Current),
                     settings = Store.Load().Settings,
-                    ocr = File.Exists(Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe"))
+                    ocr = File.Exists(AppPaths.Ocr)
                 }, Store.Json));
                 return 0;
             }
@@ -80,7 +86,7 @@ internal static class Program
         {
             var error = CageException.From(exception);
             Store.Log("error", error.Code, error.Message + Environment.NewLine + exception.StackTrace);
-            if (args.FirstOrDefault() is "mcp" or "--update-probe" or "--check-install" or "--start-minimized")
+            if (args.FirstOrDefault() is "mcp" or "--mcp-consent" or "--update-probe" or "--check-install" or "--start-minimized")
                 System.Console.Error.WriteLine(error.Display);
             else
                 ShowAlert("启动失败", error.Display);
@@ -179,15 +185,15 @@ internal static class Store
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     internal static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web) { MaxDepth = 24 };
-    internal static string Root => Path.Combine(AppContext.BaseDirectory, "Data");
+    internal static string Root => Path.Combine(AppPaths.Root, "Data");
     internal static string InstallId { get; } = Convert.ToHexString(
-        SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(AppContext.BaseDirectory).ToUpperInvariant())))[..20];
+        SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(AppPaths.Root).ToUpperInvariant())))[..20];
     internal static string SettingsPath => Path.Combine(Root, "settings.json");
     internal static string LogRoot => Path.Combine(Root, "Logs");
     private static readonly object LogLock = new();
     private static readonly string RunId = Guid.NewGuid().ToString("N")[..6];
 
-    internal static string Resolve(string path) => Path.GetFullPath(path, AppContext.BaseDirectory);
+    internal static string Resolve(string path) => Path.GetFullPath(path, AppPaths.Root);
 
     internal static (Settings Settings, string? Problem) Load()
     {

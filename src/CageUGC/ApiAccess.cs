@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace CageUGC;
 
 [Flags]
-internal enum ApiScope { Status=1, Screen=2, Control=4, Audio=8, Simulator=16, Extensions=32 }
+internal enum ApiScope { Status=1, Screen=2, Control=4, Audio=8, Simulator=16, Extensions=32, Editor=64 }
 
 internal sealed record ClientGrant(string Name,string Digest,ApiScope Scopes,string? Worker)
 {
@@ -34,6 +34,7 @@ internal sealed record ClientGrant(string Name,string Digest,ApiScope Scopes,str
             Scopes.HasFlag(ApiScope.Control),
         "cage_audio_listen" or "cage_audio_status" or "cage_audio_start" or "cage_audio_read" or "cage_audio_stop"=>
             Scopes.HasFlag(ApiScope.Audio),
+        SetupCoach.Editor=>Scopes.HasFlag(ApiScope.Editor),
         SimulatorTool.Name=>Scopes.HasFlag(ApiScope.Simulator),
         "cage_extension"=>Scopes.HasFlag(ApiScope.Extensions),
         _=>false
@@ -55,7 +56,7 @@ internal sealed record ApiPreferences(int Port=46281,bool AutoStart=false,Client
     {
         var clients=Clients??[];
         if(Port is <1024 or >65535||clients.Length>24||clients.Any(c=>!TeamOptions.ValidName(c.Name)||c.Digest is not {Length:64}||
-            !c.Digest.All(Uri.IsHexDigit)||(int)c.Scopes is <1 or >63 || c.Worker!=null&&!TeamOptions.ValidName(c.Worker))||
+            !c.Digest.All(Uri.IsHexDigit)||(int)c.Scopes is <1 or >127 || c.Worker!=null&&!TeamOptions.ValidName(c.Worker))||
             clients.Select(c=>c.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=clients.Length)
             throw ClientGrant.Problem("端口或授权配置无效。最多支持 24 个接入程序。");
     }
@@ -93,6 +94,12 @@ internal sealed class ApiConnection : IAsyncDisposable
         if(!Grant.Allows(tool)||args.ValueKind!=JsonValueKind.Object)
             throw ClientGrant.Problem("没有授予当前能力，或参数不是对象。");
         CheckIdentity();
+        if(tool==SimulatorTool.Name && Mcp.Str(args,"action")=="package" && !Grant.Scopes.HasFlag(ApiScope.Editor))
+            throw ClientGrant.Problem("生成独立关卡还需要离线编辑器权限。");
+        if(tool=="cage_qx" && Mcp.Str(args,"action")=="importLevel" && !Grant.Scopes.HasFlag(ApiScope.Simulator))
+            throw ClientGrant.Problem("导入测试关还需要模拟器授权。");
+        if(tool==SetupCoach.Editor && !BetterBridge.ReadOnly(Mcp.Str(args,"action")))
+            throw ClientGrant.Problem("外部 API 只能读取已绑定的离线编辑器。");
         if(tool is "cage_screenshot" or "cage_window_capture" && Mcp.Flag(args,"save")==true)
             throw ClientGrant.Problem("外部截图请从返回值读取，不直接写入分身磁盘。");
         if(tool=="cage_team"&&Mcp.Str(args,"action") is not ("status" or "request" or "cancel" or "renew" or "release"))

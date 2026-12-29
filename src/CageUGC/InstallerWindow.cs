@@ -18,7 +18,9 @@ internal static class InstallerWindow
         bool ok=app.TryFindResource("CageIcon")!=null&&ReleaseBulletin.Current.Version==build.Split('+')[0]&&
             Mcp.Schemas.All(t=>McpCatalog.ByName.ContainsKey(t.Name))&&
             AgentGuide.Read("cage://guide/index",Mcp.Schemas.ToArray())!=null&&
-            File.Exists(Path.Combine(AppContext.BaseDirectory,"CageUGC.Ocr.exe"));
+            File.Exists(AppPaths.Ocr) && File.Exists(AppPaths.Mcp) &&
+            File.Exists(AppPaths.Compute) && File.Exists(AppPaths.Capture) && File.Exists(AppPaths.Voice) &&
+            File.Exists(Path.Combine(AppPaths.Resources,"Workflows.json"));
         app.Shutdown();
         return ok?0:3;
     }
@@ -43,7 +45,7 @@ internal static class InstallerWindow
     }
     internal static int Run(string root,int parentId,bool restore)
     {
-        string payload=Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        string payload=Path.TrimEndingDirectorySeparator(AppPaths.Root);
         ReleaseUpdate.Job(root,payload);
         var app=new Application{ShutdownMode=ShutdownMode.OnMainWindowClose};
         Ui.Install(app);

@@ -28,7 +28,7 @@ internal static class Anchors
 {
     private static readonly object Gate = new();
     private static string Folder => Path.Combine(Store.Root, "Anchors");
-    private static string BuiltInFolder => Path.Combine(AppContext.BaseDirectory, "Anchors");
+    private static string BuiltInFolder => Path.Combine(AppPaths.Resources,"Anchors");
     private const int SampleW = 48, SampleH = 24;
     private static readonly Dictionary<(string Path, int W, int H), (DateTime Stamp, long Length, double[] Pixels)> Samples = new();
 

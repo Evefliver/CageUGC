@@ -22,13 +22,13 @@ internal sealed class ExtensionConnection : IAsyncDisposable
     internal ExtensionMethod[] Methods {get;private set;}=[];
     internal bool Ready=>!closed.IsCancellationRequested&&(process==null||!process.Child.HasExited);
     private static CageException Bad(string text)=>ExtensionSpec.Bad(text);
-    private ExtensionConnection(ExtensionSpec spec)
+    private ExtensionConnection(ExtensionSpec spec,string? editorWorkspace)
     {
         Spec=spec;
         if(spec.Transport=="stdio")
         {
             string exe=spec.ProgramPath();
-            process=new StudioProcess(exe,spec.Directory??Path.GetDirectoryName(exe)!,spec.Args??[],true);
+            process=new StudioProcess(exe,spec.Directory??Path.GetDirectoryName(exe)!,spec.Args??[],true,editorWorkspace);
             process.Child.BeginErrorReadLine();
         }
         else
@@ -47,9 +47,9 @@ internal sealed class ExtensionConnection : IAsyncDisposable
             }
         }
     }
-    internal static async Task<ExtensionConnection> Connect(ExtensionSpec spec,CancellationToken stop)
+    internal static async Task<ExtensionConnection> Connect(ExtensionSpec spec,CancellationToken stop,string? editorWorkspace=null)
     {
-        var connection=new ExtensionConnection(spec.Validate());
+        var connection=new ExtensionConnection(spec.Validate(),editorWorkspace);
         try
         {
             using var limit=CancellationTokenSource.CreateLinkedTokenSource(stop);

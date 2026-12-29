@@ -46,6 +46,8 @@ internal static class GameLaunch
             var watch = Stopwatch.StartNew();
             var outcome = await WaitForWindow(Inspect, launcher, () => watch.Elapsed,
                 token => Task.Delay(300, token), stop).ConfigureAwait(false);
+            if(!launcher && !existing && outcome.Code=="CG212")
+                outcome=outcome with { Message=outcome.Message+" "+AdminGame.Hint };
             Store.Log(outcome.Ok ? "info" : "warning", outcome.Code, outcome.Message);
             return new(outcome.Ok, outcome.Code, outcome.Message, Sessions.Current, outcome.State.Pid,
                 outcome.State.Window, existing, request != null, request?.Pid, request?.Display);
@@ -89,7 +91,7 @@ internal static class GameLaunch
 
     private static CageException OtherSession() => new("CG203", "另一个会话已有原神进程。请保留该进程，待其退出后再从 CageUGC 启动。");
 
-    private static Observation Inspect()
+    internal static Observation Inspect()
     {
         int session = Sessions.Current;
         var local = new HashSet<int>();

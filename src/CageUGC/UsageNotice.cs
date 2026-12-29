@@ -20,7 +20,7 @@ internal static class UsageNotice
         // WPF Application.GetResourceStream returns null for .md parts because WPF's ResourceContainer
         // only exposes PackageParts with known resource MIME types. Read the published sibling file or
         // the embedded .g.resources entry directly instead.
-        string dir = baseDirectory ?? AppContext.BaseDirectory;
+        string dir = baseDirectory ?? AppPaths.Root;
         foreach (string name in new[] { "使用声明.md", "USAGE-NOTICE.md" })
         {
             string path = Path.Combine(dir, name);

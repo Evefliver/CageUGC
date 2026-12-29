@@ -23,7 +23,7 @@ internal sealed class CodeDesk : IDisposable
     private readonly CancellationTokenSource lifetime = new();
     private Process? server;
     internal static bool Available=>File.Exists(Path.Combine(Store.Root,"CodeDesk",Folder,"t3.exe"))||
-        File.Exists(Environment.GetEnvironmentVariable("CAGE_T3_ARCHIVE")??Path.Combine(AppContext.BaseDirectory,"components",Folder+".zip"));
+        File.Exists(Environment.GetEnvironmentVariable("CAGE_T3_ARCHIVE")??Path.Combine(AppPaths.Modules,"Studio",Folder+".zip"));
     private string Runtime => Path.Combine(home, Folder, "t3.exe");
     private string StateFile => Path.Combine(home, "workspace.json");
     internal string Profile => Path.Combine(home, "WebView");
@@ -79,7 +79,7 @@ internal sealed class CodeDesk : IDisposable
         if (!File.Exists(Runtime))
         {
             string archive = Environment.GetEnvironmentVariable("CAGE_T3_ARCHIVE") ??
-                Path.Combine(AppContext.BaseDirectory, "components", Folder + ".zip");
+                Path.Combine(AppPaths.Modules, "Studio", Folder + ".zip");
             if (!File.Exists(archive)) throw Problem("缺少会话组件。请使用包含 components 目录的完整安装包。");
             using var stream = File.OpenRead(archive);
             if (Convert.ToHexString(SHA256.HashData(stream)) != ZipHash)
@@ -144,7 +144,7 @@ internal sealed class CodeDesk : IDisposable
         if (string.IsNullOrWhiteSpace(folder)) throw Problem("请先选择项目目录。");
         string path = Path.TrimEndingDirectorySeparator(Store.Resolve(folder.Trim()));
         if (path == Path.GetPathRoot(path) || path.StartsWith(@"\\", StringComparison.Ordinal) ||
-            path.Equals(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase) ||
+            path.Equals(Path.TrimEndingDirectorySeparator(AppPaths.Root), StringComparison.OrdinalIgnoreCase) ||
             path.Equals(Store.Root, StringComparison.OrdinalIgnoreCase) || path.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
             path.Equals(home, StringComparison.OrdinalIgnoreCase)) throw Problem("请选择独立的本机项目目录。");
         if (!Directory.Exists(path))
@@ -186,8 +186,8 @@ internal sealed class CodeDesk : IDisposable
                             await Task.Delay(450, budget.Token);
                             continue;
                         }
-                        string saved = path.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase)
-                            ? Path.GetRelativePath(AppContext.BaseDirectory, path) : path;
+                        string saved = path.StartsWith(AppPaths.Root, StringComparison.OrdinalIgnoreCase)
+                            ? Path.GetRelativePath(AppPaths.Root, path) : path;
                         AtomicJson.Write(StateFile, new { folder = saved });
                         return;
                     }
