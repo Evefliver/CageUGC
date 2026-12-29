@@ -7,7 +7,7 @@ internal static class GameLaunchTests
     internal static async Task Run(Action<bool, string> check, Action<Action,string,string> reject)
     {
         // Only fixture files, never start a game or connect to another session.
-        var root = Path.Combine(Store.Root, "launch-fixtures", Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(Store.Root, "launch-fixtures", "游戏目录", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         string FileAt(string folder, string name)
         {
@@ -50,21 +50,25 @@ internal static class GameLaunchTests
         reject(()=>GameLaunch.Select(only,"detected"),"CG210","no fallback to launching the launcher as a game");
         check(Resolve("\0bad").Warning!=null,"invalid path does not break diagnostics");
         check(Resolve(Path.Combine(root,"missing.lnk")).Warning!=null,"broken shortcut warned");
-        var shellType=Type.GetTypeFromProgID("WScript.Shell");
-        if(shellType!=null)
+        string MakeShortcut(string title, string path)
         {
-            dynamic shell=Activator.CreateInstance(shellType)!;
-            string shortcut=Path.Combine(root,"原神.lnk");
-            dynamic link=shell.CreateShortcut(shortcut);
-            link.TargetPath=launcher;
-            link.Arguments="--game=hk4e_cn";
-            link.Save();
-            var lnk=Resolve(shortcut);
-            check(lnk.Game==cn && lnk.Launcher==launcher && lnk.Warning!=null,"desktop shortcut to launcher suggests actual game");
-            link.TargetPath=intl;
-            link.Save();
-            check(Resolve(shortcut).Game==intl && Resolve(shortcut).Source=="shortcut","direct desktop shortcut resolves to game");
+            string shortcut = Path.Combine(root, title + ".lnk");
+            var link = new GameLocation.ShellLink();
+            try
+            {
+                var info = (GameLocation.IShellLinkW)link;
+                info.SetPath(path);
+                info.SetArguments("--game=hk4e_cn");
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(shortcut, true);
+                return shortcut;
+            }
+            finally { System.Runtime.InteropServices.Marshal.ReleaseComObject(link); }
         }
+        var lnk = Resolve(MakeShortcut("原神", launcher));
+        check(lnk.Game==cn && lnk.Launcher==launcher && lnk.Warning!=null,"desktop shortcut to launcher suggests actual game");
+        var direct = Resolve(MakeShortcut("游戏主程序", intl));
+        check(direct.Game==intl && direct.Source=="shortcut","direct desktop shortcut resolves to game");
+        check(Resolve(FileAt(root,"损坏.lnk")).Warning!=null, "invalid shortcut is never executed");
 
         check(!GameLaunch.IsGameWindow("launcher","原神","UnityWndClass") &&
               !GameLaunch.IsGameWindow("YuanShen","原神","#32770") &&

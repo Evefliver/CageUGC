@@ -34,26 +34,50 @@ internal sealed record GameLocation(string? Game, string? Launcher, string? Warn
         return path.StartsWith(@"\\") ? null : path;
     }
 
-    // Read the target only. Never run a shortcut, expand its arguments or save it.
+    // Use the Unicode shell API even when the system ANSI code page cannot represent 原神.lnk.
+    // Only GetPath is used here. Do not invoke Resolve, run arguments, or save a user's link.
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    internal class ShellLink { }
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface IShellLinkW
+    {
+        [PreserveSig] int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] System.Text.StringBuilder text,
+            int size, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr list);
+        void SetIDList(IntPtr list);
+        void GetDescription(IntPtr text, int size);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetWorkingDirectory(IntPtr text, int size);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string text);
+        void GetArguments(IntPtr text, int size);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string arguments);
+        void GetHotkey(out ushort key);
+        void SetHotkey(ushort key);
+        void GetShowCmd(out int command);
+        void SetShowCmd(int command);
+        void GetIconLocation(IntPtr text, int size, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string file, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+
     private static string? Shortcut(string path)
     {
         if (!File.Exists(path)) return null;
-        object? shell = null, link = null;
+        ShellLink? link = null;
         try
         {
-            var type = Type.GetTypeFromProgID("WScript.Shell");
-            if (type == null || (shell = Activator.CreateInstance(type)) == null) return null;
-            link = ((dynamic)shell).CreateShortcut(path);
-            string target = ((dynamic)link).TargetPath;
+            link = new ShellLink();
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Load(path, 0);
+            var file = new System.Text.StringBuilder(32768);
+            if (((IShellLinkW)link).GetPath(file, file.Capacity, IntPtr.Zero, 0) != 0) return null;
+            string target = file.ToString();
             return Path.IsPathFullyQualified(target) ? LocalPath(target) : null;
         }
-        catch (Exception e) when (e is COMException or UnauthorizedAccessException or
-            Microsoft.CSharp.RuntimeBinder.RuntimeBinderException or System.Reflection.TargetInvocationException) { return null; }
-        finally
-        {
-            if (link != null && Marshal.IsComObject(link)) Marshal.ReleaseComObject(link);
-            if (shell != null && Marshal.IsComObject(shell)) Marshal.ReleaseComObject(shell);
-        }
+        catch (COMException) { return null; }
+        finally { if (link != null) Marshal.ReleaseComObject(link); }
     }
 
     internal static GameLocation Resolve(string value, Func<IEnumerable<string>>? installations = null)
