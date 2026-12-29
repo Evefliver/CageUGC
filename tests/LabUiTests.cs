@@ -52,7 +52,7 @@ internal static class LabUiTests
                         await Snap("home");
                         Nav(viewer.AnnouncementButton);
                         await Task.Delay(260);
-                        if(!viewer.AnnouncementPopup.IsOpen||!viewer.AnnouncementTitle.Text.Contains("1.2.0"))throw new Exception("No version notes");
+                        if(!viewer.AnnouncementPopup.IsOpen||!viewer.AnnouncementTitle.Text.Contains(CageUGC.Program.Version.Split('+')[0]))throw new Exception("No version notes");
                         CodeDeskTests.Capture(viewer.AnnouncementBody,Path.Combine(destination,"announcement.png"));
                         viewer.AnnouncementPopup.IsOpen=false;
                         Nav(viewer.FilesViewButton);await Snap("files");

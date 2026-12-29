@@ -1071,6 +1071,54 @@ public partial class MainWindow : Window
             : (worker ? "来自主桌面设置 · " : "") + Store.Resolve(settings.Projects);
     }
 
+    private string? ConfirmGamePath(GameLocation plan)
+    {
+        Store.Log("warning", plan.WarningCode, plan.Warning!);
+        if (plan.Launcher == null && plan.Game == null)
+        {
+            Ui.Alert(this, "原神路径不可用", plan.Warning + "\n" + GameLocation.Help, AlertKind.Warning);
+            return null;
+        }
+        var dialog = GamePathDialog(this, plan);
+        return dialog.ShowDialog() == true ? dialog.Tag as string : null;
+    }
+
+    internal static Window GamePathDialog(Window? owner, GameLocation plan)
+    {
+        string message = plan.Warning + "\n" + GameLocation.Help;
+        if (plan.Game != null) message += "\n\n本次可改用\n" + plan.Game;
+        if (plan.Launcher != null) message += "\n\n启动器\n" + plan.Launcher;
+        var dialog = Ui.AlertWindow(owner, "请确认原神启动路径", message, AlertKind.Warning, out var actions);
+        var cancel = Ui.DialogButton("取消", false);
+        cancel.IsCancel = true;
+        cancel.Click += (_, _) => dialog.DialogResult = false;
+        actions.Children.Add(cancel);
+        void Add(string caption, string value, bool primary)
+        {
+            var action = Ui.DialogButton(caption, primary);
+            action.Click += (_, _) => { dialog.Tag = value; dialog.DialogResult = true; };
+            actions.Children.Add(action);
+        }
+        if (plan.Launcher != null) Add("仍用启动器", "launcher", false);
+        if (plan.Game != null) Add("改用游戏主程序", "detected", true);
+        return dialog;
+    }
+
+    private async Task OpenGame()
+    {
+        var current = settings;
+        var plan = await Task.Run(() => GameLocation.Resolve(current.Game));
+        if (closing) return;
+        string? choice = null;
+        if (plan.Warning != null && (choice = ConfirmGamePath(plan)) == null) return;
+        Notice("正在检查原神窗口，最多等待 35 秒。请勿重复启动。");
+        var token = close.Token;
+        var result = await Task.Run(() => GameLaunch.Start(current, plan, choice, token), token);
+        if (closing) return;
+        Notice(result.Ok ? result.Message : result.Code + " · " + result.Message);
+        if (!result.Ok) Ui.Alert(this, "尚未确认原神启动", result.Message, AlertKind.Warning);
+    }
+
     private async void Launch(object sender, RoutedEventArgs e)
     {
         if (!worker || sender is not Button button) return;
@@ -1083,12 +1131,14 @@ public partial class MainWindow : Window
         try
         {
             settings = Store.Load().Settings;
+            if (button.Tag is "game") { await OpenGame(); return; }
             if (button.Tag is int index)
                 await Task.Run(() => Workspace.Launch(settings, "project", index));
             else if (button.Tag is string app)
                 await Task.Run(() => Workspace.Launch(settings, app));
             Notice("已向 Windows 提交启动请求。");
         }
+        catch (OperationCanceledException) when (closing) { }
         catch (Exception error) { Report(error, "CG206"); }
         finally { button.IsEnabled = true; }
     }
@@ -1668,8 +1718,9 @@ public partial class MainWindow : Window
         }
         catch (Exception error) { lines.Add(CageException.From(error, "CG108").Display); }
         lines.Add($"浏览器 {Workspace.Browser(options.Settings) ?? "未找到"}");
-        string? game = Workspace.Game(options.Settings);
-        lines.Add(game is not null && File.Exists(game) ? $"原神 {game}" : "CG202 · 未找到原神启动路径。");
+        var location = GameLocation.Resolve(options.Settings.Game);
+        if (location.Warning != null) lines.Add("原神路径提醒 · " + location.Warning);
+        if (location.Game != null) lines.Add("原神主程序 " + location.Game);
         lines.Add(File.Exists(Path.Combine(AppContext.BaseDirectory, "CageUGC.Ocr.exe")) ? "Windows OCR 组件已安装。" : "CG307 · OCR 组件缺失。");
         string report = string.Join(Environment.NewLine, lines);
         try

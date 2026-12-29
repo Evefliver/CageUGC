@@ -90,7 +90,7 @@ internal static class UpdateChecks
         Check(list.Any(x=>x.Stage.Contains("还原")),"rollback progress");
         var state=new StudioInstall(new("123","1.0.0","1.0.0",false),Automatic:true,Checked:DateTimeOffset.UtcNow.AddMinutes(-35));
         Check(!SimulatorPackages.Due(state)&&SimulatorPackages.Due(state with{Failed=true})&&!SimulatorPackages.Due(state with{Automatic=false,Failed=true}),"separate retry interval for failed checks");
-        var release=new ReleaseUpdate.Release(new Version(1,2,0),"CageUGC-1.2.0-win-x64",url,new Uri("https://example.invalid/hash"));
+        var release=new ReleaseUpdate.Release(new Version(1,2,1),"CageUGC-1.2.1-win-x64",url,new Uri("https://example.invalid/hash"));
         using var mismatch=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=req.RequestUri==url?new ByteArrayContent([0,1,2]):
             new StringContent(new string('0',64)+"  "+release.Package+".zip")}));
         try{await ReleaseUpdate.Stage(release,default,meter,mismatch);throw new Exception("hash not checked");}
@@ -108,15 +108,17 @@ internal static class UpdateChecks
         Verify(root);
         var list=new List<UpdateStep>();
         var meter=new Meter(list.Add);
-        string app=Path.Combine(root,"installed");
+        var priorPackage=Path.GetFileNameWithoutExtension(old);
+        if(priorPackage is not ("CageUGC-1.1.0-win-x64" or "CageUGC-1.2.0-win-x64"))
+            throw new ArgumentException("Expected an official 1.1.0 or 1.2.0 package.");
+        string app=Path.Combine(root,priorPackage);
         Check(Hash(old)==File.ReadAllText(old+".sha256").Split(' ')[0].Trim(),"original checksum");
         Check(Hash(archive)==File.ReadAllText(archive+".sha256").Split(' ')[0].Trim(),"new checksum");
         ZipFile.ExtractToDirectory(old,root);
-        app=Path.Combine(root,"CageUGC-1.1.0-win-x64");
         var original=Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories).ToDictionary(f=>Path.GetRelativePath(app,f),Hash);
         string from=UpdateTransaction.Build(app);
-        Check(from.StartsWith("1.1.0+"),"actual 1.1.0 install");
-        var release=new ReleaseUpdate.Release(new Version(1,2,0),"CageUGC-1.2.0-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
+        Check(priorPackage=="CageUGC-"+from.Split('+')[0]+"-win-x64","actual prior install "+from);
+        var release=new ReleaseUpdate.Release(new Version(1,2,1),"CageUGC-1.2.1-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
         using var transport=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(
             req.RequestUri==release.Zip?archive:archive+".sha256"))}));
         var payload=await ReleaseUpdate.Stage(release,default,meter,transport);
@@ -129,12 +131,22 @@ internal static class UpdateChecks
         string settings=Path.Combine(app,"Data","settings.json");
         string project=Path.Combine(app,"Data","Simulator","Projects","QA.save.json");
         Directory.CreateDirectory(Path.GetDirectoryName(project)!);
-        File.WriteAllText(settings,"{\"appearance\":\"dark\",\"displayWidth\":1920}");
+        var library=Path.Combine(app,"Data","sample");
+        var player=Path.Combine(library,"games","Genshin Impact Game");
+        Directory.CreateDirectory(Path.Combine(player,"YuanShen_Data"));
+        string launcher=Path.Combine(library,"launcher.exe");
+        File.WriteAllText(launcher,"fixture");
+        File.WriteAllText(Path.Combine(player,"YuanShen.exe"),"fixture");
+        File.WriteAllText(Path.Combine(player,"YuanShen_Data","globalgamemanagers"),"fixture");
+        File.WriteAllText(settings,JsonSerializer.Serialize(new{appearance="dark",displayWidth=1920,game=launcher}));
         File.WriteAllText(project,"{\"test\":true}");
         string settingsHash=Hash(settings),projectHash=Hash(project);
         string info=ReleaseUpdate.Install(app,staging,0,false,meter);
         Check(UpdateTransaction.Build(app)==expected&&info.Contains(expected),"real self-contained install and startup probe");
         Check(Hash(settings)==settingsHash&&Hash(project)==projectHash,"settings and project unchanged on install");
+        var upgraded=JsonSerializer.Deserialize<Settings>(File.ReadAllText(settings),Store.Json)!;
+        var suggestion=GameLocation.Resolve(upgraded.Game);
+        Check(suggestion.Warning!=null&&suggestion.Game==Path.Combine(player,"YuanShen.exe"),"inherited launcher prompts before game start");
         var backup=UpdateTransaction.Read(app,expected)??throw new Exception("no recovery");
         string readme=Path.Combine(app,"README.md");
         byte[] prior=File.ReadAllBytes(readme);
@@ -146,7 +158,9 @@ internal static class UpdateChecks
         Check(UpdateTransaction.Build(app)==from&&restored.Contains(from),"previous program version restored");
         Check(Hash(settings)==settingsHash&&Hash(project)==projectHash,"settings and project unchanged on restore");
         Check(original.All(p=>Hash(Path.Combine(app,p.Key))==p.Value),"all "+original.Count+" original files match");
-        Check(!File.Exists(Path.Combine(app,"CageUGC.Voice.exe"))&&UpdateTransaction.Read(app,expected)==null,"new-only files retired");
+        Check(Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories).Select(f=>Path.GetRelativePath(app,f))
+            .Where(f=>!f.StartsWith("Data"+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)).All(original.ContainsKey)
+            && UpdateTransaction.Read(app,expected)==null,"new-only files retired");
         Check(list.Any(p=>p.Bytes&&p.Ratio==1)&&list.Any(p=>p.Stage.Contains("解压")&&p.Ratio==1)&&list.Any(p=>p.Stage.Contains("安装")&&p.Ratio==1),"real package progress");
         Output(root,list);
     }

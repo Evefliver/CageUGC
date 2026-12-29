@@ -5,6 +5,11 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if(args is ["--game-launch-ui",var gameUiFolder])
+{
+    await GameLaunchUiTests.Run(Path.GetFullPath(gameUiFolder));
+    return;
+}
 if(args is ["--announcement-check",var outFolder])
 {
     await AnnouncementTests.Run(Path.GetFullPath(outFolder));
@@ -171,6 +176,7 @@ await StudioTests.Run(Check, Reject);
 SimulatorTests.Run(Check, Reject);
 await StudioFeatureTests.Run(Check, Reject);
 ReleaseUpdateTests.Run(Check);
+await GameLaunchTests.Run(Check, Reject);
 var sessionSnapshot = JsonSerializer.SerializeToElement(new { active=true, lease=new {worker="a"}, pending=new[]{new {worker="b"}}, actors=new[]{new {id="c"}} });
 Check(CodeDeskPage.LeaseStatus(sessionSnapshot,"a")=="持有中" && CodeDeskPage.LeaseStatus(sessionSnapshot,"b")=="排队中" &&
       CodeDeskPage.LeaseStatus(sessionSnapshot,"c")=="在线" && CodeDeskPage.LeaseStatus(sessionSnapshot,"d")=="离线" &&

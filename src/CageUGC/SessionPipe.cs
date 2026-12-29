@@ -69,6 +69,7 @@ internal sealed class SessionPipe(Func<JsonElement, CancellationToken, Task<Tool
         ExtensionHub.Name or Checkpoint.Name or "cage_operate" or "cage_qx" or "cage_flow_run" or "cage_workflow_run" or "cage_genshin_open" or "cage_miliastra_open" or "cage_script" => 120,
         SimulatorTool.Name when Mcp.Str(Mcp.Arguments(call),"action")=="fit" => 460,
         SimulatorTool.Name => 65,
+        "cage_launch" when Mcp.Str(Mcp.Arguments(call), "app") == "game" => 50,
         "cage_browser"=>32,
         "cage_page_wait" => 65,
         "cage_desktop_watch" => 24,

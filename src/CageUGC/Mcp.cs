@@ -148,9 +148,9 @@ internal static class Mcp
             new { action=new {type="string",@enum=WorkbenchBrowser.Actions},page=TextField,url=TextField,rev=NumberField,
                 @ref=TextField,role=TextField,name=TextField,value=TextField,text=TextField,delta=DefaultRange(-2400,2400,560),timeoutMs=DefaultRange(100,12000,2500)},"action"),
         Declare("cage_apps", "读取分身的 apps 启动项和 projects 清单。project 的 index 从 0 开始，启动前重新核对名称和索引。", true),
-        Declare("cage_launch", "在分身启动 game、browser、files、resources、notepad 或 project。project 另传启动项的 index。resources 打开任务管理器。返回已有实例、请求或打开状态，确认前台请重新列窗口。", false,
+        Declare("cage_launch", "在分身启动 game、browser、files、resources、notepad 或 project。project 另传启动项的 index。resources 打开任务管理器。game 最多等 35 秒，ok=true 表示本分身已有稳定游戏窗口，不代表登录或前台。CG210 先向用户说明路径风险，经确认再传 gamePathChoice=detected 用建议主程序或 launcher 用原启动器。未确认窗口时先看分身，勿重复启动。其他应用返回请求或打开状态。", false,
             new { app = new { type = "string", @enum = new[] { "game", "browser", "files", "resources", "notepad", "project" } },
-                index = NumberField }, "app"),
+                index = NumberField, gamePathChoice = new { type = "string", @enum = new[] { "detected", "launcher" } } }, "app"),
         Declare("cage_screenshot", "截取分身主屏。传 window 时只取前台窗口与主屏的交集，可能有遮挡。返回 JPEG 和 x、y、sourceWidth、sourceHeight（桌面物理范围）、width、height（图片尺寸）。默认不保存，save=true 写入本机并整理旧截图。", false,
             new { window = TextField, save = FlagField }),
         Declare("cage_ocr", "识别分身主屏或指定的可见前台 window。region=[x,y,w,h] 按完整目标的 0–1 比例从原图裁切，zoom 默认自动，可选 1–6。auto 在中文或未指定语言且模型可用时先用本地引擎，local 和 system 固定引擎。返回 recognition、engine、fallback 和 frame。文字框按识别图像素计，桌面横坐标为 frame.x + x × frame.sourceWidth / frame.width，纵坐标同理。includeImage=true 附图。", true,
@@ -602,6 +602,12 @@ internal static class Mcp
             case "cage_apps":
                 return ToolResult.From(new { apps = new[] { "game", "browser", "files", "resources", "notepad" },
                     projects = settings.Apps.Select((app, index) => new { app = "project", index, app.Name }) });
+            case "cage_launch" when Str(args, "app") == "game":
+            {
+                var plan = GameLocation.Resolve(settings.Game);
+                var result = await GameLaunch.Start(settings, plan, Str(args, "gamePathChoice"), stop);
+                return ToolResult.From(result) with { IsError = !result.Ok };
+            }
             case "cage_launch": return ToolResult.From(Workspace.Launch(settings, Str(args, "app") ?? "", Num(args, "index") ?? -1));
             case "cage_screenshot":
                 var (frame, image) = await DesktopTools.Capture(window, pressure ? 960 : settings.OcrWidth, pressure,

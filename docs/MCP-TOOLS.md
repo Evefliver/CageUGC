@@ -1,4 +1,4 @@
-# CageUGC 1.2.0 MCP 工具目录
+# CageUGC 1.2.1 MCP 工具目录
 
 完整模式 78 项，千星模式 45 项，精简模式 26 项。工具参数以当前连接的 tools/list 为准。边看边做优先 cage_live。连接、调度和扩展配置可先调用 cage_doctor。
 
@@ -111,7 +111,9 @@
 
 ### 启动应用 · cage_launch
 
-在分身启动 game、browser、files、resources、notepad 或 project。project 另传启动项的 index。resources 打开任务管理器。返回已有实例、请求或打开状态，确认前台请重新列窗口。
+在分身启动 game、browser、files、resources、notepad 或 project。project 另传启动项的 index。resources 打开任务管理器。game 最多等 35 秒，ok=true 表示本分身已有稳定游戏窗口，不代表登录或前台。CG210 先向用户说明路径风险，经确认再传 gamePathChoice=detected 用建议主程序或 launcher 用原启动器。未确认窗口时先看分身，勿重复启动。其他应用返回请求或打开状态。
+
+原神启动结果中，`requested` 表示本次是否提交了新请求，`requestedPid` 可能属于启动器。`pid` 和 `window` 对应游戏。只有 `ok=true` 且 `code=CG211` 才确认了游戏窗口。CG212 表示游戏进程退出，CG213 表示进程仍在但未确认窗口，CG214 表示正在检测，CG215 表示请求打开启动器后未找到游戏。
 
 ### 前台截图 · cage_screenshot
 
@@ -349,7 +351,7 @@ status 查模式、在线成员、规则、申请和租约。单 AI 无需申请
 
 ## 历史资料 · 0.6.0
 
-以下内容只保留早期记录。当前工具参数与数量请以上面的 1.2.0 目录为准。
+以下内容只保留早期记录。当前工具参数与数量请以上面的 1.2.1 目录为准。
 
 - 所有工具统一 `cage_` 前缀，按领域使用 `cage_<领域>_<对象>_<动作>`。
 - 游戏页面工具使用域前缀：`cage_genshin_*`（原神/千星奇域）与 `cage_miliastra_*`（千星奇域离线编辑器，旧名 BetterUGC 离线编辑器）。

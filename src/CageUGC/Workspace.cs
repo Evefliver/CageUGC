@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
-using Microsoft.Win32;
 
 namespace CageUGC;
 
@@ -27,58 +26,15 @@ internal static class Workspace
                 let path = Path.Combine(place, browser) where File.Exists(path) select path).FirstOrDefault();
     }
 
-    internal static string? Game(Settings settings)
-    {
-        if (settings.Game.Length != 0) return Store.Resolve(settings.Game);
-        const string uninstall = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
-        string[] layouts = ["", @"Genshin Impact Game", @"games\Genshin Impact Game"];
-        var libraries=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var hive in new[] { RegistryHive.LocalMachine, RegistryHive.CurrentUser })
-        foreach (var view in new[] { RegistryView.Registry64, RegistryView.Registry32 })
-        {
-            try
-            {
-                using var registry = RegistryKey.OpenBaseKey(hive, view);
-                using var entries = registry.OpenSubKey(uninstall);
-                if (entries is null) continue;
-                foreach (string name in entries.GetSubKeyNames())
-                {
-                    using var entry = entries.OpenSubKey(name);
-                    if (entry?.GetValue("DisplayName") is not string label || label is not ("原神" or "Genshin Impact") ||
-                        entry.GetValue("InstallLocation") is not string install || !Path.IsPathFullyQualified(install))
-                        continue;
-                    // Some multi-game launchers point the uninstall entry to
-                    // another game in the same library. Probe the registered
-                    // library's official Genshin slot only, never scan drives.
-                    var parent=Directory.GetParent(Path.TrimEndingDirectorySeparator(install));
-                    if(parent?.Name=="PC Games" && parent.Parent?.Name.Equals("TapTap",StringComparison.OrdinalIgnoreCase)==true)
-                        libraries.Add(parent.FullName);
-                    foreach (string layout in layouts)
-                    foreach (string executable in new[] { "YuanShen.exe", "GenshinImpact.exe" })
-                    {
-                        string candidate = Path.Combine(install, layout, executable);
-                        if (File.Exists(candidate)) return candidate;
-                    }
-                }
-            }
-            catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
-            { }
-        }
-        foreach(var library in libraries)
-        {
-            var dir=Path.Combine(library,"197826-原神","games","Genshin Impact Game");
-            var candidate=Path.Combine(dir,"YuanShen.exe");
-            if(File.Exists(candidate) && File.Exists(Path.Combine(dir,"YuanShen_Data","globalgamemanagers")))return candidate;
-        }
-        return null;
-    }
+    internal static string? Game(Settings settings) => GameLocation.Resolve(settings.Game).Game;
+
+    internal sealed record LaunchRequest(int? Pid, int Session, bool Requested, GameDisplay.Plan? Display);
 
     internal static object Launch(Settings settings, string app, int index = -1)
     {
         Sessions.RequireInteractive();
         return app switch
         {
-            "game" => LaunchGame(settings),
             "browser" => LaunchBrowser(settings),
             "files" => LaunchExplorer(Projects(settings)),
             "resources" => Run(Path.Combine(Environment.SystemDirectory, "taskmgr.exe"), [], shell: false),
@@ -88,30 +44,11 @@ internal static class Workspace
         };
     }
 
-    private static object LaunchGame(Settings settings)
+    internal static LaunchRequest SubmitGame(Settings settings, string path)
     {
-        string path = Game(settings) ??
-            throw new CageException("CG202", "未检测到原神。请在设置中选择原神主程序或官方启动器。");
-        // Check all visible sessions before using the official single-instance game executable.
-        var games = Process.GetProcessesByName("YuanShen").Concat(Process.GetProcessesByName("GenshinImpact")).ToArray();
-        int? runningHere = null;
-        try
-        {
-            foreach (var game in games)
-            {
-                int session;
-                try { session = game.SessionId; }
-                catch (InvalidOperationException) { continue; }
-                if (session != Sessions.Current)
-                    throw new CageException("CG203", "另一个会话已有原神进程。请保留该进程，待其退出后再从 CageUGC 启动。");
-                runningHere = game.Id;
-            }
-        }
-        finally { foreach (var game in games) game.Dispose(); }
-        if (runningHere is int pid) return new { pid, session = Sessions.Current, existing = true };
+        Sessions.RequireInteractive();
         var executable = Path.GetFileName(path);
-        if (!executable.Equals("YuanShen.exe", StringComparison.OrdinalIgnoreCase) &&
-            !executable.Equals("GenshinImpact.exe", StringComparison.OrdinalIgnoreCase))
+        if (!GameLocation.IsGame(executable))
         {
             var launchers = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path));
             try
@@ -170,7 +107,7 @@ internal static class Workspace
                 directory: entry.Directory.Length == 0 ? null : Store.Resolve(entry.Directory));
     }
 
-    private static object Run(string program, IEnumerable<string> arguments, bool shell, string? directory = null,
+    private static LaunchRequest Run(string program, IEnumerable<string> arguments, bool shell, string? directory = null,
         bool allowHandoff = false, bool runAsInvoker = false, GameDisplay.Plan? display = null)
     {
         if (!File.Exists(program) || !Path.GetExtension(program).Equals(".exe", StringComparison.OrdinalIgnoreCase))
@@ -199,7 +136,7 @@ internal static class Workspace
             if (process is not null && !process.HasExited && process.SessionId != Sessions.Current)
                 throw new CageException("CG206", "Windows 将启动请求转发给了其他会话。");
             Store.Log("info", "CG200", runAsInvoker ? $"启动请求已提交：{Path.GetFileName(program)}（RUNASINVOKER 兼容层）" : $"启动请求已提交：{Path.GetFileName(program)}");
-            return new { pid = process?.Id, session = Sessions.Current, requested = true, display };
+            return new(process?.Id, Sessions.Current, true, display);
         }
         catch (Win32Exception error) when (error.NativeErrorCode == 1223)
         { throw new CageException("CG207", "已取消 Windows 授权。", error); }

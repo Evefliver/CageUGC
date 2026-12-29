@@ -44,8 +44,11 @@ function request(method, params) {
   checks.push("stdio handshake");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listing = (await request("tools/list", {})).result.tools;
-  assert.match(handshake.result.serverInfo.version, /^1\.2\.0\+/);
+  assert.match(handshake.result.serverInfo.version, /^1\.2\.1\+/);
   assert.equal(new Set(listing.map(tool => tool.name)).size, listing.length);
+  const launch = listing.find(t => t.name === "cage_launch");
+  assert.deepEqual(launch.inputSchema.properties.gamePathChoice.enum, ["detected", "launcher"]);
+  assert.match(launch.description, /CG210/);
   for (const name of ["cage_connection", "cage_input", "cage_ui", "cage_transfer", "cage_network", "cage_capture_start", "cage_capture_analyze",
     "cage_screenshot", "cage_ocr", "cage_ugc_inspect", "cage_runtimes", "cage_repair_settings"])
     assert(listing.some(tool => tool.name === name), name);
@@ -55,7 +58,7 @@ function request(method, params) {
     "cage_genshin_open", "cage_miliastra_open", "cage_desktop_watch", "cage_desktop_action"])
     assert(listing.some(tool => tool.name === name), name);
   assert.deepEqual(listing.find(tool => tool.name === "cage_window_capture").inputSchema.required, ["window"]);
-  checks.push("window capture + automation script schemas present");
+  checks.push("game path confirmation, window capture and automation schemas");
   const uiSchema = listing.find(tool => tool.name === "cage_ui").inputSchema;
   assert.deepEqual(uiSchema.required, ["action"]);
   for (const action of ["observe", "invoke", "set_value", "wait"]) assert(uiSchema.properties.action.enum.includes(action), action);
@@ -84,7 +87,7 @@ function request(method, params) {
   assert.equal(keyboard.maxChord,12);
   for (const key of ["NumPadEnter","RAlt","RShift","LWin","PrintScreen","Pause","ScrollLock","Slash","F24","NumPad9"])
     assert(keyboard.keys.some(k=>k.name===key), key);
-  checks.push("offline keyboard inventory, aliases and 1.2.0 handshake");
+  checks.push("offline keyboard inventory, aliases and 1.2.1 handshake");
   assert.equal((await get("cage_tool_catalog")).count, listing.length);
   assert.ok((await get("cage_workflow_list")).workflows.some(flow => flow.name === "genshin.editor" && flow.stateDriven));
   const operate = listing.find(t => t.name === "cage_operate");

@@ -63,7 +63,7 @@ foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
 }
 
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.2.0.md')).Replace('](../','](')
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.2.1.md')).Replace('](../','](')
 [IO.File]::WriteAllText((Join-Path $stageDir 'README.md'),$guide,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $stageDir
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $stageDir

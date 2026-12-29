@@ -53,7 +53,8 @@ internal sealed class SettingsWindow : Window
 
         var general = Tab(tabs, "应用与项目");
         var (paths, launchers) = Ui.ResponsiveColumns(general, 780, 1, 1.08);
-        game = Field(paths, "原神或官方启动器", settings.Game, choose: "应用程序|*.exe", hint: "留空时从本机安装记录自动检测。");
+        game = Field(paths, "原神或官方启动器", settings.Game, choose: "原神主程序或快捷方式|*.exe;*.lnk", hint: "留空可自动检测。建议选 YuanShen.exe 或 GenshinImpact.exe。");
+        GamePathHint(paths);
         browser = Field(paths, "Edge 或 Chrome", settings.Browser, choose: "浏览器程序|*.exe", hint: "留空时自动查找已安装的浏览器。");
         root = Field(paths, "UGC 项目目录", settings.Projects, folder: true);
         miliastraTools = Field(paths, "Miliastra-Tools 目录", settings.MiliastraTools, folder: true,
@@ -276,6 +277,46 @@ internal sealed class SettingsWindow : Window
         editor.ShowDialog();
     }
 
+    private void GamePathHint(Panel paths)
+    {
+        var details = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new(0, 0, 0, 5) };
+        paths.Children.Add(details);
+        var row = new WrapPanel();
+        paths.Children.Add(row);
+        var apply = Action(row, "使用检测到的主程序", () =>
+        {
+            if (details.Tag is string target) game.Text = target;
+        });
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
+        int revision = 0;
+        async void Refresh(object? sender, EventArgs e)
+        {
+            timer.Stop();
+            int stamp = revision;
+            var value = game.Text;
+            var plan = await Task.Run(() => GameLocation.Resolve(value));
+            if (stamp != revision) return;
+            details.Tag = plan.Game;
+            details.SetResourceReference(TextBlock.ForegroundProperty, plan.Warning == null ? "Muted" : "Warning");
+            details.Text = plan.Warning == null
+                ? (string.IsNullOrWhiteSpace(value) ? "自动检测到 " : "游戏主程序 ") + plan.Game
+                : plan.Warning + (plan.Game == null ? " " + GameLocation.Help : "\n建议使用 " + plan.Game);
+            apply.Visibility = plan.Game != null && plan.Warning != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+        timer.Tick += Refresh;
+        game.TextChanged += (_, _) =>
+        {
+            revision++;
+            timer.Stop();
+            apply.Visibility = Visibility.Collapsed;
+            details.Text = "正在检查游戏路径…";
+            timer.Start();
+        };
+        game.Unloaded += (_, _) => timer.Stop();
+        game.Loaded += Refresh;
+        apply.Visibility = Visibility.Collapsed;
+    }
+
     private void Save()
     {
         try
@@ -283,9 +324,27 @@ internal sealed class SettingsWindow : Window
             if (!int.TryParse(seconds.Text, out var sampling) || !int.TryParse(pressure.Text, out var threshold) ||
                 !int.TryParse(pixels.Text, out var size) || display.SelectedValue is not int width)
                 throw new CageException("CG401", "分辨率、采样间隔、阈值和识别宽度需要整数。");
+            string selected = game.Text.Trim();
+            if (selected.Length != 0 && !selected.Equals(initial.Game, StringComparison.OrdinalIgnoreCase))
+            {
+                var location = GameLocation.Resolve(selected);
+                if (location.Warning != null)
+                {
+                    if (location.Game == null && location.Launcher == null)
+                    {
+                        notice.Text = location.Warning + " " + GameLocation.Help;
+                        return;
+                    }
+                    string body = location.Warning + (location.Game != null
+                        ? "\n\n建议使用\n" + location.Game + "\n\n返回后可点“使用检测到的主程序”。"
+                        : "\n\n" + GameLocation.Help);
+                    if (!Ui.Confirm(GetWindow(game), "是否保留所选路径？", body, "仍保存所选路径", "返回设置",
+                        destructive: true)) return;
+                }
+            }
             Store.Save(initial with
             {
-                Game = game.Text.Trim(), Browser = browser.Text.Trim(), Projects = root.Text.Trim(), MiliastraTools = miliastraTools.Text.Trim(),
+                Game = selected, Browser = browser.Text.Trim(), Projects = root.Text.Trim(), MiliastraTools = miliastraTools.Text.Trim(),
                 DisplayWidth = width, GameWidth = (int)gameSize.SelectedValue, Audio = audio.IsChecked == true, AudioMonitor = audioMonitor.IsChecked == true, SampleSeconds = sampling,
                 PressurePercent = threshold, OcrWidth = size, OcrLanguage = locale.Text.Trim(),
                 Apps = entries.ToArray(), BrowserProxy = proxy.Text.Trim(), Wireshark = analyzer.Text.Trim(),

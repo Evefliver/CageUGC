@@ -18,12 +18,16 @@ dotnet run --project tests/CageUGC.Tests.csproj -c Release
 
 ```powershell
 # 参数 1：CageUGC.exe 路径；参数 2：固定 --offline
-node tests/mcp-smoke.cjs ".\release\CageUGC-1.2.0-win-x64\CageUGC.exe" --offline
+node tests/mcp-smoke.cjs ".\release\CageUGC-1.2.1-win-x64\CageUGC.exe" --offline
 ```
 
 手工验收多 AI 页面可在独立测试输出目录运行 `CageUGC.Tests.exe --code-preview <空的截图目录>`。先将 `CAGE_T3_ARCHIVE` 指向已校验的 T3 Code 0.1.18 官方归档，确保没有活动分身和既有测试团队。可用 `CAGE_TEST_PROVIDER` 和 `CAGE_TEST_MODEL` 指定已接入的另一实例与模型。该测试创建本机测试会话，切换配置后恢复，不发送模型消息。截图可能含本机状态，不要公开。
 
 只验证 stdio 握手、`tools/list` 工具数量与关键 schema（含窗口捕获与 `cage_ui`）、本地 `cage_tool_catalog` 与 `cage_workflow_list`、未知工具 `-32602` 校验以及进程存活。**不打开任何命名管道**（内部以非分身会话号启动并跳过 `SessionPipe` 转发）。
+
+### 游戏启动路径
+
+离线回归用临时文件检查旧启动器、不同游戏版本和快捷方式。用模拟时钟验证窗口稳定、启动超时、进程退出和跨会话保护。在独立的全新测试输出目录运行 `CageUGC.Tests.exe --game-launch-ui <新目录>`，可检查路径提示、选择和保存。该测试只渲染控件，不连接分身，也不启动原神。
 
 ### 升级公告
 
@@ -44,7 +48,7 @@ pwsh -File tools/Test-PublicTree.ps1 -RepoRoot (Get-Location).Path -TrackedOnly
 
 ### 连续操作对照
 
-在空闲机器上用独立的 CageUGC 1.2.0 测试副本、全新的 Data 和单 AI 工作台。需要测试副本已授权输入、英文 OCR 可用，且没有现有团队配置或暂停标记。请在测试工作台登记 CageUGC.Tests.exe 并传入 --control-fixture，启动后保持该一次性窗口在分身前台。该窗口在自己的测试目录写入 fixture-进程号.txt。
+在空闲机器上用独立的 CageUGC 1.2.1 测试副本、全新的 Data 和单 AI 工作台。需要测试副本已授权输入、英文 OCR 可用，且没有现有团队配置或暂停标记。请在测试工作台登记 CageUGC.Tests.exe 并传入 --control-fixture，启动后保持该一次性窗口在分身前台。该窗口在自己的测试目录写入 fixture-进程号.txt。
 
 运行 node tests/control-live.cjs <测试副本的 CageUGC.exe> <测试窗口程序所在目录> <分身会话号> <测试窗口进程号>。脚本先核对会话、PID、窗口标题、前台和输入许可。会创建测试锚点、临时测试租约、切换分身输入许可、主动断开测试客户端并模拟暂停。只在独立测试目录运行。输出 JSON 包含三种调用方式各 9 组的耗时和图像长度。可追加 capture、speed、cancel 或 live 选取对应部分。live 单独验证按键尚未释放时能否读到两张不同的图、拒绝重复启动及错误标识、停止后能否收到松键事件。测试后向测试窗口发送 F12 退出。
 

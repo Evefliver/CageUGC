@@ -25,7 +25,7 @@ internal sealed class SimulatorAgent : IDisposable
         {
             await agent.Send("initialize",new
             {
-                protocolVersion="2025-11-25",capabilities=new {},clientInfo=new {name="CageUGC",version="1.2.0"}
+                protocolVersion="2025-11-25",capabilities=new {},clientInfo=new {name="CageUGC",version=Program.Version.Split('+')[0]}
             },stop);
             await agent.Write(new {jsonrpc="2.0",method="notifications/initialized"},stop);
             return agent;

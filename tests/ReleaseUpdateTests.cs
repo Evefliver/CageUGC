@@ -7,8 +7,8 @@ internal static class ReleaseUpdateTests
 {
     internal static void Run(Action<bool, string> check)
     {
-        const string tag = "v1.2.0";
-        const string package = "CageUGC-1.2.0-win-x64";
+        const string tag = "v1.2.1";
+        const string package = "CageUGC-1.2.1-win-x64";
         const string origin = "https://github.com/Evefliver/CageUGC/releases/download/" + tag + "/";
         var assets = new[] { package + ".zip", package + ".zip.sha256" }.Select(name => new
         {
@@ -19,7 +19,8 @@ internal static class ReleaseUpdateTests
             tag_name = tag, draft, prerelease = preview, assets
         });
         check(ReleaseUpdate.Parse(Metadata(false, false), "1.1.0+20261227.3")?.Package == package &&
-            ReleaseUpdate.Parse(Metadata(false, false), "1.2.0+local") == null &&
+            ReleaseUpdate.Parse(Metadata(false, false), "1.2.0+local")?.Package == package &&
+            ReleaseUpdate.Parse(Metadata(false, false), "1.2.1+local") == null &&
             ReleaseUpdate.Parse(Metadata(true, false), "1.1.0") == null &&
             ReleaseUpdate.Parse(Metadata(false, true), "1.1.0") == null,
             "update selects newer stable packages from the official release");

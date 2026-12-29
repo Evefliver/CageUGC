@@ -64,7 +64,7 @@ internal static class McpCatalog
         new("cage_miliastra_state", "离线编辑器页面状态", "千星奇域离线编辑器", [], "识别离线编辑器 BetterUGC 窗口的当前锚点页面。"),
         new("cage_miliastra_open", "离线编辑器打开页面", "千星奇域离线编辑器", [], "在离线编辑器切换页面（focus/classic_archives/sandbox/resources/main_editor）。"),
         new("cage_apps", "应用启动项", "启动与项目", [], "列出工作台启动项与索引。"),
-        new("cage_launch", "启动应用", "启动与项目", [], "在分身内启动 game/browser/files/resources/notepad/project。"),
+        new("cage_launch", "启动应用", "启动与项目", [], "在分身内启动 game/browser/files/resources/notepad/project。game 须核实游戏窗口，遇 CG210 先确认路径。"),
         new("cage_ugc_assets", "UGC 资产列表", "启动与项目", ["ugc_assets"], "枚举工作区项目目录内的 GIL/GIA/Lua/JSON/TS 资产。"),
         new("cage_ugc_inspect", "UGC 资产详情", "启动与项目", ["ugc_inspect"], "只读查看项目文件元数据、小型 JSON 顶层键。"),
         new("cage_settings", "读取设置", "设置与诊断", [], "读取 CageUGC 当前设置。"),
