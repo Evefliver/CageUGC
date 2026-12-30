@@ -67,6 +67,6 @@ Copyright (c) 2026 Evefliver
 
 ## 1.2.0 独立组件
 
-- [mw_splat](https://github.com/BillGoldenWater/mw_splat/tree/72d704c673d28f2f451893669b90ff1637915185) 使用 MPL-2.0。发布包 components/mw_splat 中提供独立程序、对应版本源码 source.zip、许可文本、依赖材料 third-party.zip 和组件清单。
+- [mw_splat](https://github.com/BillGoldenWater/mw_splat/tree/72d704c673d28f2f451893669b90ff1637915185) 使用 MPL-2.0。图元工具通过独立附件提供。opt1-flash 加速版与 opt1-plus 原版一起安装，opt1-pro（实验性）提供重点拟合。各包附独立程序、对应版本 source.zip、许可文本、依赖材料 third-party.zip 和组件清单。合包还附原版源码 opt1-plus-source.zip。两份增量补丁位于 tools/splat，程序源码及修改沿用 MPL-2.0。
 - [千星沙箱模拟器](https://github.com/duduk233/miliastra-beyond-simulator) 的网页端与 MCP 在选择安装后由原项目发布渠道下载，作为独立进程运行。许可证见原项目与下载包内的 GPL 3.0 文本。独立 Node.js 运行环境保留随包的许可文件。
 - [AUTO-MAS](https://github.com/AUTO-MAS-Project/AUTO-MAS) 使用本机独立安装，CageUGC 仅作本地客户端。第三方程序不随项目主体重新许可。

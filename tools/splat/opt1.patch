@@ -1,0 +1,337 @@
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -14,7 +14,8 @@
+ mod ui;
+ 
+ pub fn run() -> anyhow::Result<()> {
+-    let viewport = ViewportBuilder::default();
++    let viewport = ViewportBuilder::default()
++        .with_title("Miliastra Wonderland Splatting · 0.1.0+20261230.opt1-flash");
+ 
+     let gpu = GpuContext::new().context("GpuContext::new")?;
+ 
+--- a/src/learn.rs
++++ b/src/learn.rs
+@@ -139,6 +139,22 @@
+ /// run
+ impl Learner {
+     pub fn run(&mut self, scheduler: impl Scheduler) {
++        self.run_impl(scheduler, true);
++    }
++
++    /// Terminal, non-interactive refinement only. No subsequent redistribution
++    /// or UI can consume historical loss. Per-step pixel gradients and tile
++    /// losses (including the value used for PSNR) are still computed.
++    pub fn run_final_refinement(
++        &mut self, iters: u32, lr: f32, anneal_to: f32, seed: u64,
++    ) {
++        self.run_impl(
++            scheduler::default(iters, lr, Some(anneal_to), None, seed),
++            false,
++        );
++    }
++
++    fn run_impl(&mut self, scheduler: impl Scheduler, history: bool) {
+         let mut iter_num = 0;
+         let mut pending = VecDeque::<SubmissionIndex>::new();
+         let mut avg_time = 0.;
+@@ -186,7 +202,8 @@
+                 "issuing iter: {iter_num}, lr: {lr}, avg_time: {avg_dur:.2?}",
+                 lr = schedule.lr_scale
+             );
+-            let cmd = self.step(iter_num, schedule.lr_scale);
++            debug_assert!(history || schedule.redistribute.is_none());
++            let cmd = self.step(iter_num, schedule.lr_scale, history);
+             let idx = self.gpu.submit([cmd]);
+             pending.push_back(idx);
+ 
+@@ -224,7 +241,7 @@
+                 },
+             );
+ 
+-            self.step_render(&mut encoder, 0);
++            self.step_render(&mut encoder, 0, true);
+             self.bin_overflow_reader.try_initiate_read(&mut encoder, ());
+ 
+             self.gpu.submit([encoder.finish()]);
+@@ -498,14 +515,16 @@
+ 
+ /// step
+ impl Learner {
+-    fn step(&mut self, iter_num: u32, lr_scale: f32) -> CommandBuffer {
++    fn step(&mut self, iter_num: u32, lr_scale: f32, history: bool) -> CommandBuffer {
+         let mut encoder = self.gpu.device().create_command_encoder(
+             &CommandEncoderDescriptor {
+                 label: Some("step encoders;"),
+             },
+         );
+ 
+-        self.step_render(&mut encoder, iter_num);
++        // The backward pass already visits every valid pixel and computes
++        // the exact same loss. Only standalone renders need a separate pass.
++        self.step_render(&mut encoder, iter_num, false);
+ 
+         encoder.clear_buffers(&[&self.buffers.splat.gradients]);
+ 
+@@ -517,7 +536,7 @@
+ 
+         learn_dispatch! {
+             pass, self, LearnTimestamps, learn_profiling;
+-            learn_backward@i(i_learn_backward): {
++            learn_backward@i(i_learn_backward)(&u32::from(history)): {
+                 0 = base_ro;
+                 1 = splat.splats_ro;
+                 2 = bin_heads_ro;
+@@ -534,6 +553,9 @@
+ 
+         drop(pass);
+ 
++        if history {
++            self.copy_history(&mut encoder);
++        }
+         self.bin_overflow_reader.try_initiate_read(&mut encoder, ());
+         self.learn_profiling.begin_read(&mut encoder, iter_num);
+ 
+@@ -582,6 +604,7 @@
+         &mut self,
+         encoder: &mut CommandEncoder,
+         iter_num: u32,
++        standalone: bool,
+     ) {
+         if self.blur_map_changed {
+             self.step_preprocess_blur(encoder);
+@@ -642,6 +665,15 @@
+                 3 = bin_data_ro;
+                 4 = canvas_rw;
+             },
++        };
++        if !standalone {
++            // Resolve the same set of timestamp slots even on the fast path.
++            learn_write_ts!(LearnTimestamps, self.learn_profiling, pass, loss_agg);
++            return;
++        }
++        // Group 0 (base_ro) is shared with the render pipeline.
++        learn_dispatch! {
++            pass, self, LearnTimestamps, learn_profiling;
+             loss_agg@i(i_loss_agg): {
+                 1 = canvas_ro;
+                 2 = loss_agg_temp_out;
+@@ -650,6 +682,10 @@
+ 
+         drop(pass);
+ 
++        self.copy_history(encoder);
++    }
++
++    fn copy_history(&self, encoder: &mut CommandEncoder) {
+         encoder.copy_texture_to_texture(
+             TexelCopyTextureInfo {
+                 texture: &self.buffers.loss_agg_temp_out,
+--- a/src/bin/learn.rs
++++ b/src/bin/learn.rs
+@@ -96,13 +96,12 @@
+         learner.read_psnr()
+     );
+     if cli.refine != 0 {
+-        learner.run(scheduler::default(
++        learner.run_final_refinement(
+             cli.refine,
+             cli.lr * 0.5,
+-            Some(cli.lr_refine_to),
+-            None,
++            cli.lr_refine_to,
+             cli.seed,
+-        ));
++        );
+         tracing::info!(
+             "refine loss: {:.6e}, PSNR {:.2} dB",
+             learner.read_loss(),
+--- a/src/learn/bind_groups.rs
++++ b/src/learn/bind_groups.rs
+@@ -200,6 +200,7 @@
+             .bindgroup("learn_backward", &pipelines.layout_learn_backward)
+             .push_entry_buffer(&buffers.splat.gradients)
+             .push_entry_buffer(&buffers.tile_loss)
++            .push_entry_texture_view(&buffers.loss_agg_temp_out.create_view(&Default::default()))
+             .build();
+         let learn_gradients_ro = gpu
+             .bindgroup(
+--- a/src/learn/buffers.rs
++++ b/src/learn/buffers.rs
+@@ -167,16 +167,18 @@
+             f32::STRIDE * bin_count,
+             BufferUsages::STORAGE | BufferUsages::COPY_SRC,
+         );
++        // Redistribution and the interactive heatmap use only the minimum
++        // loss (red). Keep it in full precision in both textures.
+         let loss_agg = create_canvas_texture(
+             "loss_agg",
+-            TextureFormat::Rgba32Float,
++            TextureFormat::R32Float,
+             TextureUsages::RENDER_ATTACHMENT
+                 | TextureUsages::TEXTURE_BINDING
+                 | TextureUsages::COPY_DST,
+         );
+         let loss_agg_temp_out = create_canvas_texture(
+             "loss_agg_temp_out",
+-            TextureFormat::Rgba32Float,
++            TextureFormat::R32Float,
+             TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
+         );
+ 
+--- a/src/learn/pipelines.rs
++++ b/src/learn/pipelines.rs
+@@ -196,13 +196,14 @@
+ 
+         let layout_loss_agg_temp_out = gpu
+             .bindgroup_layout("loss_agg_temp_out")
+-            .push_storage_texture_2d(TextureFormat::Rgba32Float)
++            .push_storage_texture_2d(TextureFormat::R32Float)
+             .build();
+ 
+         let layout_learn_backward = gpu
+             .bindgroup_layout("learn_backward")
+             .push_buffer_storage(false, None)
+             .push_buffer_storage(false, None)
++            .push_storage_texture_2d(TextureFormat::R32Float)
+             .build();
+         let layout_learn_gradients_ro = gpu
+             .bindgroup_layout("learn_gradients_ro")
+@@ -328,6 +329,7 @@
+             .push_bind_group_layout(Some(&layout_bin_data_ro))
+             .push_bind_group_layout(Some(&layout_canvas_ro))
+             .push_bind_group_layout(Some(&layout_learn_backward))
++            .with_immediate_size(u32::SIZE as _)
+             .build_compute_pipeline(
+                 &gpu.shaders().learn_backward,
+                 "backward",
+--- a/src/learn/ui.rs
++++ b/src/learn/ui.rs
+@@ -163,7 +163,8 @@
+             "issuing iter: {iter_num}, lr: {lr}",
+             lr = schedule.lr_scale
+         );
+-        let cmd = self.learner.step(*iter_num, schedule.lr_scale);
++        // Interactive sessions may display loss or redistribute after any run.
++        let cmd = self.learner.step(*iter_num, schedule.lr_scale, true);
+         self.repaint_queue();
+         let idx = self.learner.gpu.submit([cmd]);
+         as_run!(pending);
+--- a/src/shaders/bin_sort.wesl
++++ b/src/shaders/bin_sort.wesl
+@@ -13,6 +13,10 @@
+ 
+ @group(3) @binding(0)
+ var<storage, read_write> bin_data: array<u32>;
++
++// Most tiles fit into one workgroup. Use the same sorting network and
++// ascending splat indices, but keep intermediate exchanges in shared memory.
++var<workgroup> local_bin: array<u32, WG_SIZE>;
+ 
+ @compute @workgroup_size(WG_SIZE)
+ fn bin_sort(
+@@ -32,6 +36,33 @@
+     let base = head.base;
+     let len = head.len;
+     let n = next_pow2(len);
++
++    if len <= WG_SIZE {
++        if lii < len {
++            local_bin[lii] = bin_data[base + lii];
++        }
++        workgroupBarrier();
++        for(var stage = 2u; stage <= n; stage <<= 1u) {
++            let first = stage >> 1u;
++            for(var step = first; step > 0u; step >>= 1u) {
++                let r = lii & (step - 1u);
++                let offset = (lii - r) << 1u;
++                let left = offset + r;
++                let right = select(left + step, offset + stage - 1u - r, step == first);
++                if lii < (n >> 1u) && right < len {
++                    let a = local_bin[left];
++                    let b = local_bin[right];
++                    local_bin[left] = min(a, b);
++                    local_bin[right] = max(a, b);
++                }
++                workgroupBarrier();
++            }
++        }
++        if lii < len {
++            bin_data[base + lii] = local_bin[lii];
++        }
++        return;
++    }
+ 
+     for(var stage = 2u; stage <= n; stage <<= 1u) {
+         let first = stage >> 1u;
+--- a/src/shaders/learn_backward.wesl
++++ b/src/shaders/learn_backward.wesl
+@@ -39,11 +39,16 @@
+ var pixels: texture_2d<f32>;
+ @group(4) @binding(1)
+ var log_transmittance: texture_2d<f32>;
++@group(4) @binding(2)
++var history_in: texture_2d<f32>;
+ 
+ @group(5) @binding(0)
+ var<storage, read_write> grads: array<GradientAtomic>;
+ @group(5) @binding(1)
+ var<storage, read_write> tile_loss: array<f32>;
++@group(5) @binding(2)
++var history_out: texture_storage_2d<r32float, write>;
++var<immediate> update_history: u32;
+ 
+ struct Px {
+     below: vec4f,
+@@ -91,7 +96,12 @@
+ 
+         let actual = textureLoad(pixels, px_pos, 0);
+         let expected = textureLoad(reference, px_pos, 0);
+-        block_loss += loss(actual, expected) * pixel_norm;
++        let pixel_loss = loss(actual, expected);
++        block_loss += pixel_loss * pixel_norm;
++        if update_history != 0u {
++            let min_loss = min(pixel_loss, textureLoad(history_in, px_pos, 0).x);
++            textureStore(history_out, px_pos, vec4f(min_loss, 0., 0., 0.));
++        }
+         b.pixel_grad = loss_grad(actual, expected, pixel_norm);
+         b.log_total = textureLoad(log_transmittance, px_pos, 0).x;
+     }
+--- a/src/shaders/loss_agg.wesl
++++ b/src/shaders/loss_agg.wesl
+@@ -19,9 +19,7 @@
+ var loss_agg_prev: texture_2d<f32>;
+ 
+ @group(2) @binding(0)
+-var loss_agg_temp_out: texture_storage_2d<rgba32float, write>;
+-
+-const LOSS_MIX: f32 = 0.03125;
++var loss_agg_temp_out: texture_storage_2d<r32float, write>;
+ 
+ @compute @workgroup_size(WG_SIZE_2D, WG_SIZE_2D)
+ fn loss_agg(@builtin(global_invocation_id) id: vec3u) {
+@@ -35,5 +33,5 @@
+ 
+     let prev = textureLoad(loss_agg_prev, id.xy, 0);
+     textureStore(loss_agg_temp_out, id.xy,
+-            vec4f(min(loss, prev.r), mix(prev.g, loss, LOSS_MIX), 0.0, 0.0));
++            vec4f(min(loss, prev.r), 0.0, 0.0, 0.0));
+ }
+--- a/src/shaders/libs/kernel.wesl
++++ b/src/shaders/libs/kernel.wesl
+@@ -95,8 +95,13 @@
+     var dk_doutward = vec2f(0.0);
+     let band = any(in_ramp) && ramp_s > 1e-6 && ramp_s < 1.0 + 3.0 * sigma;
+     if band {
+-        let own_slope = d_profile(1.0 - ramp_s);
+-        let slope = select(tail_slope(ramp_s, sigma), own_slope, ramp_s < 1.0);
++        // Avoid evaluating erf/exp for lanes using the analytic inner slope.
++        var slope: f32;
++        if ramp_s < 1.0 {
++            slope = d_profile(1.0 - ramp_s);
++        } else {
++            slope = tail_slope(ramp_s, sigma);
++        }
+         let dk_ds_vec = -slope * kernel_s_vec / ramp_s;
+         dk_duv = select(dk_ds_vec / ramp_safe, vec2f(0.0), !in_ramp);
+         dk_doutward = sign(uv) * dk_duv;

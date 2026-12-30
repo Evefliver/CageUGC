@@ -90,7 +90,7 @@ internal static class UpdateChecks
         Check(list.Any(x=>x.Stage.Contains("还原")),"rollback progress");
         var state=new StudioInstall(new("123","1.0.0","1.0.0",false),Automatic:true,Checked:DateTimeOffset.UtcNow.AddMinutes(-35));
         Check(!SimulatorPackages.Due(state)&&SimulatorPackages.Due(state with{Failed=true})&&!SimulatorPackages.Due(state with{Automatic=false,Failed=true}),"separate retry interval for failed checks");
-        var release=new ReleaseUpdate.Release(new Version(1,3,0),"CageUGC-1.3.0-win-x64",url,new Uri("https://example.invalid/hash"));
+        var release=new ReleaseUpdate.Release(new Version(1,4,0),"CageUGC-1.4.0-win-x64",url,new Uri("https://example.invalid/hash"));
         using var mismatch=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=req.RequestUri==url?new ByteArrayContent([0,1,2]):
             new StringContent(new string('0',64)+"  "+release.Package+".zip")}));
         try{await ReleaseUpdate.Stage(release,default,meter,mismatch);throw new Exception("hash not checked");}
@@ -108,8 +108,8 @@ internal static class UpdateChecks
         Verify(root);
         var list=new List<UpdateStep>();
         var meter=new Meter(list.Add);
-        string package="CageUGC-1.3.0-win-x64";
-        var release=new ReleaseUpdate.Release(new Version(1,3,0),package,new Uri("https://example.invalid/"+package+".zip"),
+        string package="CageUGC-1.4.0-win-x64";
+        var release=new ReleaseUpdate.Release(new Version(1,4,0),package,new Uri("https://example.invalid/"+package+".zip"),
             new Uri("https://example.invalid/hash"),true);
         var requested=new List<string>();
         bool bad=false;
@@ -158,8 +158,8 @@ internal static class UpdateChecks
         var list=new List<UpdateStep>();
         var meter=new Meter(list.Add);
         var priorPackage=Path.GetFileNameWithoutExtension(old);
-        if(priorPackage is not ("CageUGC-1.1.0-win-x64" or "CageUGC-1.2.0-win-x64" or "CageUGC-1.2.1-win-x64"))
-            throw new ArgumentException("Expected an official 1.1.0 or 1.2.0 package.");
+        if(priorPackage is not ("CageUGC-1.1.0-win-x64" or "CageUGC-1.2.0-win-x64" or "CageUGC-1.2.1-win-x64" or "CageUGC-1.3.0-win-x64"))
+            throw new ArgumentException("Expected a supported prior official package.");
         string app=Path.Combine(root,priorPackage);
         Check(Hash(old)==File.ReadAllText(old+".sha256").Split(' ')[0].Trim(),"original checksum");
         Check(Hash(archive)==File.ReadAllText(archive+".sha256").Split(' ')[0].Trim(),"new checksum");
@@ -167,7 +167,7 @@ internal static class UpdateChecks
         var original=Directory.EnumerateFiles(app,"*",SearchOption.AllDirectories).ToDictionary(f=>Path.GetRelativePath(app,f),Hash);
         string from=UpdateTransaction.Build(app);
         Check(priorPackage=="CageUGC-"+from.Split('+')[0]+"-win-x64","actual prior install "+from);
-        var release=new ReleaseUpdate.Release(new Version(1,3,0),"CageUGC-1.3.0-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
+        var release=new ReleaseUpdate.Release(new Version(1,4,0),"CageUGC-1.4.0-win-x64",new Uri("https://example.invalid/package"),new Uri("https://example.invalid/hash"));
         using var transport=new HttpClient(new Net(req=>new(HttpStatusCode.OK){Content=new StreamContent(File.OpenRead(
             req.RequestUri==release.Zip?archive:archive+".sha256"))}));
         var payload=await ReleaseUpdate.Stage(release,default,meter,transport);

@@ -182,7 +182,7 @@ jobs:
             $mcpOut | ForEach-Object { Write-Host ([string]$_) }
             if ($mcpExit -ne 0) { throw "Offline MCP smoke failed with exit code $mcpExit" }
             $mcpJson = ($mcpOut -join "`n") | ConvertFrom-Json
-            if ($mcpJson.count -ne 11) { throw "Expected 11 offline MCP checks, got $($mcpJson.count)" }
+            if ($mcpJson.count -ne 12) { throw "Expected 12 offline MCP checks, got $($mcpJson.count)" }
             "MCP_COUNT=$($mcpJson.count)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
             if (Test-Path (Join-Path $pkg 'Data')) { throw 'Data directory created before first-run GUI smoke' }
@@ -212,6 +212,11 @@ jobs:
             $shaFile = "$zip.sha256"
             if (-not (Test-Path -LiteralPath $zip)) { throw "Built zip missing: $zip" }
             $assets = @($zip, $shaFile)
+            foreach ($engine in @('opt1-flash-opt1-plus','opt1-pro')) {
+              $component = $zip.Substring(0,$zip.Length-4) + ".$engine.zip"
+              if (!(Test-Path -LiteralPath $component)) { throw "Missing fitter $engine" }
+              $assets += $component
+            }
             if ($env:CAGE_UPDATE_MODE -eq 'Modular') {
               $base = $zip.Substring(0,$zip.Length-4)
               foreach ($suffix in @('modules.json','modules.json.sha256','Core.zip','Runtime.zip','Resources.zip','Graphics.zip','Studio.zip')) {

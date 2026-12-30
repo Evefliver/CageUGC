@@ -1,0 +1,1557 @@
+--- a/src/app/project.rs
++++ b/src/app/project.rs
+@@ -51,6 +51,8 @@
+     pub meta: Metadata,
+     pub reference: ImageBuffer<Rgba<f32>, Vec<f32>>,
+     pub current: Checkpoint,
++    pub weights: Option<Arc<crate::focus::Weights>>,
++    pub focus_editor: Option<super::ui::focus_editor::Editor>,
+     pub ui: UiState,
+     pub learner: Arc<learn::ui::Shared>,
+ }
+@@ -83,7 +85,7 @@
+ 
+         tracing::info!("new project {}", meta.id);
+ 
+-        Ok(Self::new_inner(env, meta, reference, current))
++        Self::new_inner(env, meta, reference, current)
+     }
+ 
+     pub fn load(env: &Env, meta: Metadata) -> anyhow::Result<Self> {
+@@ -103,7 +105,7 @@
+         let current = ciborium::from_reader(current)
+             .context("load current checkpoint::read and decode")?;
+ 
+-        Ok(Self::new_inner(env, meta, reference, current))
++        Self::new_inner(env, meta, reference, current)
+     }
+ 
+     fn new_inner(
+@@ -111,21 +113,27 @@
+         meta: Metadata,
+         reference: ImageBuffer<Rgba<f32>, Vec<f32>>,
+         current: Checkpoint,
+-    ) -> Self {
++    ) -> anyhow::Result<Self> {
++        let weights = current.focus.build(&reference)?.map(Arc::new);
+         let ui = UiState::new(&current);
+         let mut learner =
+             Learner::new(env.gpu.clone(), &reference, Default::default());
++        if weights.is_some() {
++            learner.set_focus(weights.as_deref());
++        }
+         learner.set_background(current.background);
+         let _ = learner.set_splats(&current.splats);
+         let learner = learn::ui::spawn(env.egui.clone(), learner);
+ 
+-        Self {
++        Ok(Self {
+             meta,
+             reference,
+             current,
+             ui,
++            weights,
++            focus_editor: None,
+             learner,
+-        }
++        })
+     }
+ 
+     pub fn list_projects(env: &Env) -> anyhow::Result<Vec<Metadata>> {
+@@ -310,6 +318,8 @@
+     pub background: Vec4,
+     pub splats: Vec<Splat>,
+     pub blur_map: Vec<BlurStroke>,
++    #[serde(default)]
++    pub focus: crate::focus::Config,
+ }
+ 
+ impl Checkpoint {
+@@ -319,6 +329,7 @@
+             background,
+             splats: Vec::new(),
+             blur_map: Vec::new(),
++            focus: Default::default(),
+         }
+     }
+ }
+--- a/src/app/ui/center_loaded.rs
++++ b/src/app/ui/center_loaded.rs
+@@ -24,6 +24,10 @@
+         let rect = ui.available_rect_before_wrap();
+ 
+         let project = self.project_state.as_loaded_mut();
++        if let Some(editor) = project.focus_editor.as_mut() {
++            editor.canvas(ui, &project.reference);
++            return;
++        }
+         let shared = project.learner.clone();
+ 
+         let mut subviews = vec![
+--- /dev/null
++++ b/src/app/ui/focus_editor.rs
+@@ -0,0 +1,387 @@
++// SPDX-License-Identifier: MPL-2.0
++use crate::{
++    app::project::Project,
++    focus::{Config, Mode, Stroke, Tool, Weights},
++    learn::ui::Cmd,
++    utils::rfd_ext::msg_error,
++};
++use eframe::egui::{
++    self, Color32, PointerButton as Button, Pos2, Rect, Vec2,
++};
++use image::{ImageBuffer, Rgba};
++use std::sync::Arc;
++type Input = ImageBuffer<Rgba<f32>, Vec<f32>>;
++
++pub struct Editor {
++    config: Config,
++    tool: Tool,
++    value: f32,
++    radius: f32,
++    erase: bool,
++    draft: Option<Stroke>,
++    base: Option<egui::TextureHandle>,
++    heat: Option<egui::TextureHandle>,
++    zoom: f32,
++    pan: Vec2,
++}
++impl Editor {
++    pub fn new(p: &Project) -> Self {
++        let mut config = p.current.focus.clone();
++        (config.width, config.height) = p.reference.dimensions();
++        if config.mode == Mode::Off {
++            config.mode = Mode::Mixed;
++        }
++        Self {
++            config,
++            tool: Tool::Rect,
++            value: 1.,
++            radius: 40.,
++            erase: false,
++            draft: None,
++            base: None,
++            heat: None,
++            zoom: 1.,
++            pan: Vec2::ZERO,
++        }
++    }
++    fn preview(
++        ui: &egui::Ui,
++        im: &Input,
++        map: Option<&Weights>,
++    ) -> egui::TextureHandle {
++        let (w, h) = im.dimensions();
++        let scale = (2048.0 / (w.max(h) as f32)).min(1.);
++        let (sx, sy) = (
++            ((w as f32 * scale).round() as u32).max(1),
++            ((h as f32 * scale).round() as u32).max(1),
++        );
++        let mut rgb = Vec::with_capacity((sx * sy * 3) as usize);
++        for j in 0..sy {
++            for i in 0..sx {
++                let (x, y) = (i * w / sx, j * h / sy);
++                let p = im.get_pixel(x, y).0;
++                let blend = map.map_or(0., |m| {
++                    ((m.get_pixel(x, y)[0].log2() + 0.4) / 4.0)
++                        .clamp(0., 0.85)
++                });
++                for k in 0..3 {
++                    let v = (1. - p[3] + p[k]).clamp(0., 1.);
++                    rgb.push(
++                        ((v * (1. - blend) + [1., 0.21, 0.05][k] * blend)
++                            * 255.)
++                            .round() as u8,
++                    );
++                }
++            }
++        }
++        ui.ctx().load_texture(
++            "opt1-pro preview",
++            egui::ColorImage::from_rgb([sx as usize, sy as usize], &rgb),
++            egui::TextureOptions::LINEAR,
++        )
++    }
++    pub fn canvas(&mut self, ui: &mut egui::Ui, reference: &Input) {
++        let (viewport, response) = ui.allocate_exact_size(
++            ui.available_size().max(Vec2::splat(1.)),
++            egui::Sense::click_and_drag(),
++        );
++        let painter = ui.painter_at(viewport);
++        let dims = Vec2::new(
++            reference.width() as f32,
++            reference.height() as f32,
++        );
++        if response.dragged_by(Button::Secondary) {
++            self.pan += response.drag_delta();
++        }
++        let scale = (viewport.size() / dims).min_elem() * self.zoom;
++        let max_pan =
++            (dims * scale - viewport.size()).max(Vec2::ZERO) * 0.5;
++        self.pan = self.pan.clamp(-max_pan, max_pan);
++        let rect = Rect::from_center_size(
++            viewport.center() + self.pan,
++            dims * scale,
++        );
++        let texture = self
++            .base
++            .get_or_insert_with(|| Self::preview(ui, reference, None));
++        let texture = self.heat.as_ref().unwrap_or(texture);
++        painter.image(
++            texture.id(),
++            rect,
++            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
++            Color32::WHITE,
++        );
++        let convert = |p: Pos2| {
++            let q = ((p - rect.min) / scale).clamp(Vec2::ZERO, dims);
++            [q.x, q.y]
++        };
++        let screen = |p: [f32; 2]| rect.min + Vec2::from(p) * scale;
++        if matches!(self.config.mode, Mode::Off | Mode::Auto) {
++            return;
++        }
++        if (response.drag_started_by(Button::Primary)
++            || response.clicked_by(Button::Primary))
++            && let Some(origin) = ui
++                .input(|i| i.pointer.press_origin())
++                .or(response.interact_pointer_pos())
++            && rect.contains(origin)
++        {
++            self.heat = None;
++            self.draft = Some(Stroke {
++                tool: self.tool,
++                points: vec![convert(origin)],
++                radius: self.radius,
++                value: if self.erase { 0. } else { self.value },
++            });
++        }
++        if let (Some(stroke), Some(pos)) =
++            (&mut self.draft, response.interact_pointer_pos())
++        {
++            let p = convert(pos);
++            if stroke.tool == Tool::Rect {
++                stroke.points.truncate(1)
++            }
++            if stroke.points.last() != Some(&p) {
++                stroke.points.push(p)
++            }
++        }
++        if (response.drag_stopped_by(Button::Primary)
++            || response.clicked_by(Button::Primary))
++            && let Some(s) = self.draft.take()
++        {
++            if match s.tool {
++                Tool::Rect => {
++                    s.points.len() == 2
++                        && s.points[0][0] != s.points[1][0]
++                        && s.points[0][1] != s.points[1][1]
++                }
++                Tool::Lasso => s.points.len() >= 3,
++                Tool::Brush => true,
++            } {
++                self.config.strokes.push(s)
++            }
++        }
++        if self.heat.is_some() {
++            return;
++        }
++        for s in self.config.strokes.iter().chain(self.draft.iter()) {
++            let col = if s.value == 0. {
++                Color32::from_rgb(57, 210, 255)
++            } else {
++                Color32::from_rgb(255, (210. - 155. * s.value) as u8, 32)
++            };
++            let points = &s.points;
++            let first = screen(points[0]);
++            let last = screen(*points.last().unwrap());
++            let pen = egui::Stroke::new(2., col);
++            match s.tool {
++                Tool::Rect => {
++                    painter.rect_stroke(
++                        Rect::from_two_pos(first, last),
++                        0.,
++                        pen,
++                        egui::StrokeKind::Inside,
++                    );
++                }
++                Tool::Lasso => {
++                    for pair in points.windows(2) {
++                        painter.line_segment(
++                            [screen(pair[0]), screen(pair[1])],
++                            pen,
++                        );
++                    }
++                    painter.line_segment([last, first], pen);
++                }
++                Tool::Brush => {
++                    let r = scale * s.radius;
++                    let fill = col.gamma_multiply(0.45);
++                    painter.circle_filled(first, r, fill);
++                    for pair in points.windows(2) {
++                        painter.line_segment(
++                            [screen(pair[0]), screen(pair[1])],
++                            (2. * r, fill),
++                        );
++                    }
++                    painter.circle_filled(last, r, fill);
++                }
++            }
++        }
++        if self.tool == Tool::Brush
++            && let Some(pos) = response.hover_pos()
++        {
++            painter.circle_stroke(
++                pos,
++                self.radius * scale,
++                (1., Color32::BLACK),
++            );
++            painter.circle_stroke(
++                pos,
++                self.radius * scale + 1.,
++                (1., Color32::WHITE),
++            );
++        }
++    }
++}
++
++pub fn settings(project: &mut Project, ui: &mut egui::Ui) {
++    let e = project.focus_editor.as_mut().unwrap();
++    ui.heading("Focus areas");
++    ui.label("opt1-pro Experimental  /  0.1.0+20261230");
++    let c = &mut e.config;
++    let mut dirty = false;
++    ui.horizontal_wrapped(|ui| {
++        for mode in [Mode::Off, Mode::Auto, Mode::Manual, Mode::Mixed] {
++            dirty |= ui
++                .selectable_value(&mut c.mode, mode, format!("{mode:?}"))
++                .changed();
++        }
++    });
++    if matches!(c.mode, Mode::Mixed | Mode::Manual) {
++        dirty |= ui
++            .add(egui::Slider::new(&mut c.gain, 1.0..=64.).text("Gain"))
++            .changed();
++        dirty |= ui
++            .add(
++                egui::Slider::new(&mut c.feather, 0..=512)
++                    .text("Feather px"),
++            )
++            .changed();
++        ui.horizontal_wrapped(|ui| {
++            for tool in [Tool::Brush, Tool::Rect, Tool::Lasso] {
++                ui.selectable_value(
++                    &mut e.tool,
++                    tool,
++                    format!("{tool:?}"),
++                );
++            }
++        });
++        if e.tool == Tool::Brush {
++            ui.add(
++                egui::Slider::new(&mut e.radius, 1.0..=4096.)
++                    .logarithmic(true)
++                    .text("Radius px"),
++            );
++        }
++        ui.checkbox(&mut e.erase, "Erase");
++        if !e.erase {
++            ui.add(
++                egui::Slider::new(&mut e.value, 0.01..=1.).text("Ink"),
++            );
++        }
++        ui.horizontal(|ui| {
++            if ui.button("Undo").clicked() {
++                c.strokes.pop();
++                dirty = true;
++            }
++            if ui.button("Clear").clicked() {
++                c.strokes.clear();
++                dirty = true;
++            }
++            ui.label(format!("{} marks", c.strokes.len()));
++        });
++    }
++    if matches!(c.mode, Mode::Auto | Mode::Mixed) {
++        dirty |= ui
++            .add(
++                egui::Slider::new(&mut c.detail, 0.0..=8.).text("Detail"),
++            )
++            .changed();
++    }
++    ui.separator();
++    ui.add(egui::Slider::new(&mut e.zoom, 1.0..=12.).text("Zoom"));
++    ui.label("Right-drag to pan");
++    ui.horizontal(|ui| {
++        if ui.button("Load JSON").clicked()
++            && let Some(path) = rfd::FileDialog::new()
++                .add_filter("Focus", &["json"])
++                .pick_file()
++        {
++            match Config::load(&path).and_then(|mut cfg| {
++                cfg.validate(
++                    project.reference.width(),
++                    project.reference.height(),
++                )?;
++                (cfg.width, cfg.height) = project.reference.dimensions();
++                Ok(cfg)
++            }) {
++                Ok(cfg) => {
++                    *c = cfg;
++                    dirty = true;
++                }
++                Err(err) => msg_error(err),
++            }
++        }
++        if ui.button("Save JSON").clicked()
++            && let Some(path) = rfd::FileDialog::new()
++                .set_file_name("selection.focus.json")
++                .add_filter("Focus", &["json"])
++                .save_file()
++        {
++            if let Err(err) = c
++                .validate(
++                    project.reference.width(),
++                    project.reference.height(),
++                )
++                .and_then(|_| {
++                    std::fs::write(path, serde_json::to_vec_pretty(c)?)?;
++                    Ok(())
++                })
++            {
++                msg_error(err)
++            }
++        }
++    });
++    if dirty {
++        e.heat = None;
++    }
++    if e.heat.is_some() {
++        if ui.button("Hide heatmap").clicked() {
++            e.heat = None;
++        }
++        ui.small("Warmer = higher priority");
++    } else if c.mode != Mode::Off
++        && ui.button("Preview heatmap").clicked()
++    {
++        match c.build(&project.reference) {
++            Ok(weights) => {
++                e.heat = Some(Editor::preview(
++                    ui,
++                    &project.reference,
++                    weights.as_ref(),
++                ))
++            }
++            Err(err) => msg_error(err),
++        }
++    }
++    ui.separator();
++    ui.label("Apply before Spawn or Respawn.");
++    ui.small(
++        "Existing splats keep their positions until training resumes.",
++    );
++    if ui.button("Apply focus").clicked() {
++        match c.build(&project.reference) {
++            Ok(w) => {
++                let weights = w.map(Arc::new);
++                if project
++                    .learner
++                    .cmd_tx
++                    .send(Cmd::SetFocus {
++                        weights: weights.clone(),
++                    })
++                    .is_err()
++                {
++                    msg_error("Learner not available");
++                    return;
++                }
++                project.current.focus = c.clone();
++                project.weights = weights;
++                project.focus_editor = None;
++                return;
++            }
++            Err(err) => msg_error(err),
++        }
++    }
++    if ui.button("Cancel").clicked() {
++        project.focus_editor = None;
++    }
++}
+--- a/src/app/ui/left.rs
++++ b/src/app/ui/left.rs
+@@ -30,10 +30,18 @@
+         egui::Panel::left("left")
+             .frame(egui::Frame::central_panel(ui.style()))
+             .min_size(200.)
+-            .show(ui, |ui| self.ui_left_inner(ui));
++            .show(ui, |ui| {
++                egui::ScrollArea::vertical()
++                    .show(ui, |ui| self.ui_left_inner(ui));
++            });
+     }
+ 
+     fn ui_left_inner(&mut self, ui: &mut egui::Ui) {
++        let p = self.project_state.as_loaded_mut();
++        if p.focus_editor.is_some() {
++            super::focus_editor::settings(p, ui);
++            return;
++        }
+         let mut closed = false;
+         ui.horizontal(|ui| {
+             if ui.button("Close").clicked() {
+@@ -76,6 +84,20 @@
+         ui.separator();
+ 
+         let p = self.project_state.as_loaded_mut();
++        let running = p.learner.running.load(atomic::Ordering::SeqCst);
++        ui.horizontal(|ui| {
++            if ui
++                .add_enabled(!running, egui::Button::new("Focus areas"))
++                .clicked()
++            {
++                p.focus_editor =
++                    Some(super::focus_editor::Editor::new(p));
++            }
++            ui.label(format!("{:?}", p.current.focus.mode));
++        });
++        if p.focus_editor.is_some() {
++            return;
++        }
+         let name = &mut p.meta.name;
+         ui.text_edit_singleline(name);
+ 
+@@ -103,14 +125,22 @@
+         egui::Slider::new(n, 1..=100_000).logarithmic(true).ui(ui);
+ 
+         if ui.button("Spawn").clicked() {
+-            let splats =
+-                crate::init::splats(&p.reference, *n, rand::random());
++            let splats = crate::init::splats_with_focus(
++                &p.reference,
++                *n,
++                rand::random(),
++                p.weights.as_deref(),
++            );
+             let _ = p.learner.cmd_tx.send(Cmd::ExtendSplats { splats });
+         }
+ 
+         if ui.button("Respawn").clicked() {
+-            let splats =
+-                crate::init::splats(&p.reference, *n, rand::random());
++            let splats = crate::init::splats_with_focus(
++                &p.reference,
++                *n,
++                rand::random(),
++                p.weights.as_deref(),
++            );
+             let _ = p.learner.cmd_tx.send(Cmd::SetSplats { splats });
+         }
+ 
+--- a/src/app/ui.rs
++++ b/src/app/ui.rs
+@@ -1,3 +1,4 @@
+ pub mod center;
+ pub mod center_loaded;
+ pub mod left;
++pub mod focus_editor;
+--- a/src/app.rs
++++ b/src/app.rs
+@@ -14,8 +14,9 @@
+ mod ui;
+ 
+ pub fn run() -> anyhow::Result<()> {
+-    let viewport = ViewportBuilder::default()
+-        .with_title("Miliastra Wonderland Splatting · 0.1.0+20261230.opt1-flash");
++    let viewport = ViewportBuilder::default().with_title(
++        "Miliastra Wonderland Splatting · 0.1.0+20261230.opt1-pro · Experimental",
++    );
+ 
+     let gpu = GpuContext::new().context("GpuContext::new")?;
+ 
+@@ -26,8 +27,9 @@
+         ..Default::default()
+     };
+ 
+-    let data_dir =
+-        dirs::data_dir().context("dirs::data_dir")?.join("mw_splat");
++    let data_dir = dirs::data_dir()
++        .context("dirs::data_dir")?
++        .join("mw_splat_opt2");
+ 
+     let persistence_path = Some(data_dir.join("eframe.ron"));
+ 
+--- a/src/bin/learn.rs
++++ b/src/bin/learn.rs
+@@ -8,15 +8,20 @@
+ use clap::Parser;
+ use image::{ColorType, DynamicImage, ImageBuffer, Luma};
+ use mw_splat::{
++    focus::Config,
+     gpu::GpuContext,
+-    init::init,
++    init::init_with_focus,
+     ir::Ir,
+     learn::{Learner, scheduler},
+     utils::{init_env, load_premultiplied},
+ };
+ 
+ #[derive(Parser)]
++#[command(version = "0.1.0+20261230.opt1-pro")]
+ struct Cli {
++    /// Focus profile JSON, "auto", or "off". Overrides MW_SPLAT_FOCUS.
++    #[arg(long)]
++    focus: Option<PathBuf>,
+     /// Image to load.
+     #[arg(short = 'i', long)]
+     input: PathBuf,
+@@ -71,13 +76,32 @@
+ 
+     let cli = Cli::parse();
+     let input = load_premultiplied(&cli.input)?;
++    let selected = cli.focus.or_else(|| {
++        std::env::var_os("MW_SPLAT_FOCUS")
++            .filter(|s| !s.is_empty())
++            .map(PathBuf::from)
++    });
++    let config = selected
++        .as_deref()
++        .map(Config::load)
++        .transpose()?
++        .unwrap_or_default();
++    let weights = config.build(&input)?;
+     let gpu = GpuContext::new()?;
+ 
+     let mut ir = match &cli.reuse {
+         Some(path) => Ir::load_json(path)?,
+-        None => init(&input, cli.splats, cli.seed),
++        None => init_with_focus(
++            &input,
++            cli.splats,
++            cli.seed,
++            weights.as_ref(),
++        ),
+     };
+     let mut learner = Learner::new(gpu, &input, Default::default());
++    if weights.is_some() {
++        learner.set_focus(weights.as_ref());
++    }
+     learner.set_background(ir.background);
+     let _ = learner.set_splats(&ir.splats);
+     if let Some(blur) = &cli.blur {
+--- /dev/null
++++ b/src/focus.rs
+@@ -0,0 +1,317 @@
++// SPDX-License-Identifier: MPL-2.0
++//! opt1-pro. The profile uses top-left pixel coordinates. The GPU upload flips Y exactly once.
++use anyhow::{Context, Result, ensure};
++use image::{ImageBuffer, Luma, Rgba};
++use serde::{Deserialize, Serialize};
++use std::path::Path;
++
++pub type Weights = ImageBuffer<Luma<f32>, Vec<f32>>;
++type Input = ImageBuffer<Rgba<f32>, Vec<f32>>;
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum Mode {
++    #[default]
++    Off,
++    Auto,
++    Manual,
++    Mixed,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum Tool {
++    #[default]
++    Brush,
++    Rect,
++    Lasso,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct Stroke {
++    pub tool: Tool,
++    pub points: Vec<[f32; 2]>,
++    #[serde(default)]
++    pub radius: f32,
++    pub value: f32,
++}
++
++#[derive(Debug, Clone, Serialize, Deserialize)]
++#[serde(default, deny_unknown_fields)]
++pub struct Config {
++    pub mode: Mode,
++    pub width: u32,
++    pub height: u32,
++    pub gain: f32,
++    pub detail: f32,
++    pub feather: u32,
++    pub strokes: Vec<Stroke>,
++}
++
++impl Default for Config {
++    fn default() -> Self {
++        Self {
++            mode: Mode::Off,
++            width: 0,
++            height: 0,
++            gain: 12.,
++            detail: 1.5,
++            feather: 10,
++            strokes: Vec::new(),
++        }
++    }
++}
++
++impl Config {
++    pub fn load(path: &Path) -> Result<Self> {
++        if path == Path::new("auto") {
++            return Ok(Self {
++                mode: Mode::Auto,
++                ..Self::default()
++            });
++        }
++        if path == Path::new("off") {
++            return Ok(Self::default());
++        }
++        let file = std::fs::read(path)
++            .with_context(|| format!("open focus profile {}", path.display()))?;
++        serde_json::from_slice(&file).context("invalid opt1-pro focus profile")
++    }
++
++    pub fn validate(&self, w: u32, h: u32) -> Result<()> {
++        ensure!(
++            (self.width, self.height) == (w, h)
++                || (self.strokes.is_empty() && (self.width, self.height) == (0, 0)),
++            "focus profile {}x{} does not match image {}x{}",
++            self.width,
++            self.height,
++            w,
++            h
++        );
++        ensure!(
++            (1.0..=64.).contains(&self.gain)
++                && (0.0..=8.).contains(&self.detail)
++                && self.feather <= 512,
++            "gain 1..64, detail 0..8, feather 0..512"
++        );
++        ensure!(
++            self.mode != Mode::Manual || !self.strokes.is_empty(),
++            "manual focus needs at least one stroke"
++        );
++        for s in &self.strokes {
++            ensure!(
++                (0.0..=1.).contains(&s.value)
++                    && s.points
++                        .iter()
++                        .all(|&[x, y]| (0.0..=w as f32).contains(&x)
++                            && (0.0..=h as f32).contains(&y)),
++                "invalid stroke weight or coordinates"
++            );
++            ensure!(
++                match s.tool {
++                    Tool::Rect => s.points.len() == 2,
++                    Tool::Lasso => s.points.len() >= 3,
++                    Tool::Brush => !s.points.is_empty() && (0.5..=4096.).contains(&s.radius),
++                },
++                "invalid stroke shape or brush radius"
++            );
++        }
++        Ok(())
++    }
++
++    pub fn build(&self, im: &Input) -> Result<Option<Weights>> {
++        let (w, h) = im.dimensions();
++        self.validate(w, h)?;
++        if self.mode == Mode::Off {
++            return Ok(None);
++        }
++        let mut map = Weights::new(w, h);
++        if self.mode != Mode::Auto {
++            for stroke in &self.strokes {
++                stroke.draw(&mut map)
++            }
++            if self.feather > 0 && !self.strokes.is_empty() {
++                let mut tmp = Weights::new(w, h);
++                for _ in 0..2 {
++                    blur(&mut map, &mut tmp, self.feather as usize)
++                }
++            }
++        }
++        let auto = if self.mode != Mode::Manual && self.detail > 0. {
++            Some(features(im))
++        } else {
++            None
++        };
++        let mut sum = 0.0f64;
++        let mut count = 0;
++        for (i, v) in map.iter_mut().enumerate() {
++            let f = auto.as_ref().map_or(0., |a| a.as_raw()[i]);
++            *v = (1. + (self.gain - 1.) * v.clamp(0., 1.)) * (1. + self.detail * f);
++            // Keep the noise-sampler's original alpha gate, retain nonzero
++            // weight on both sides of a silhouette for the alpha gradient.
++            if im.as_raw()[4 * i + 3] >= 0.01 {
++                sum += *v as f64;
++                count += 1;
++            }
++        }
++        let inv = if count == 0 {
++            1.
++        } else {
++            (count as f64 / sum) as f32
++        };
++        for v in map.iter_mut() {
++            *v *= inv;
++        }
++        tracing::info!(mode=?self.mode, gain=self.gain,detail=self.detail,feather=self.feather,strokes=self.strokes.len(), "opt1-pro focus");
++        Ok(Some(map))
++    }
++}
++
++fn span(map: &mut Weights, y: usize, x0: f32, x1: f32, v: f32) {
++    let w = map.width() as usize;
++    let i = ((x0 - 0.5).ceil() as usize).min(w);
++    let j = ((x1 - 0.5).ceil() as usize).min(w);
++    if i < j {
++        map.as_mut()[y * w + i..y * w + j].fill(v)
++    }
++}
++
++impl Stroke {
++    fn draw(&self, map: &mut Weights) {
++        let h = map.height() as usize;
++        let p = &self.points;
++        match self.tool {
++            Tool::Rect => {
++                let [x, y] = p[0];
++                let [u, v] = p[1];
++                for row in
++                    (y.min(v) - 0.5).ceil() as usize..((y.max(v) - 0.5).ceil() as usize).min(h)
++                {
++                    span(map, row, x.min(u), x.max(u), self.value);
++                }
++            }
++            Tool::Lasso => {
++                let mut cuts = Vec::new();
++                for row in 0..h {
++                    cuts.clear();
++                    let y = row as f32 + 0.5;
++                    let mut a = *p.last().unwrap();
++                    for &b in p {
++                        if (a[1] > y) != (b[1] > y) {
++                            cuts.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
++                        }
++                        a = b;
++                    }
++                    cuts.sort_unstable_by(f32::total_cmp);
++                    for pair in cuts.chunks_exact(2) {
++                        span(map, row, pair[0], pair[1], self.value)
++                    }
++                }
++            }
++            Tool::Brush => {
++                let r = self.radius;
++                let mut a = p[0];
++                for &b in p {
++                    let dx = b[0] - a[0];
++                    let dy = b[1] - a[1];
++                    let steps = ((dx.hypot(dy) / (0.3 * r)).ceil() as usize).max(1);
++                    for i in 1..=steps {
++                        let t = i as f32 / steps as f32;
++                        let x = a[0] + t * dx;
++                        let y = a[1] + t * dy;
++                        for row in (y - r) as usize..((y + r).ceil() as usize).min(h) {
++                            let d = (r * r - (row as f32 + 0.5 - y).powi(2)).max(0.).sqrt();
++                            span(map, row, x - d, x + d, self.value);
++                        }
++                    }
++                    a = b;
++                }
++            }
++        }
++    }
++}
++
++// Box filters with a truncated, re-normalized window at the canvas border.
++fn blur(map: &mut Weights, tmp: &mut Weights, r: usize) {
++    let (w, h) = (map.width() as usize, map.height() as usize);
++    let src = map.as_mut();
++    let mid = tmp.as_mut();
++    for y in 0..h {
++        let row = &src[y * w..(y + 1) * w];
++        let mut sum = 0.0f64;
++        for &v in row.iter().take(r) {
++            sum += v as f64
++        }
++        for x in 0..w {
++            if x + r < w {
++                sum += row[x + r] as f64
++            }
++            if x > r {
++                sum -= row[x - r - 1] as f64
++            }
++            mid[y * w + x] = (sum / ((x + r + 1).min(w) - x.saturating_sub(r)) as f64) as f32;
++        }
++    }
++    let mut sums = vec![0f64; w];
++    for row in mid.chunks_exact(w).take(r) {
++        for (v, &p) in sums.iter_mut().zip(row) {
++            *v += p as f64
++        }
++    }
++    for y in 0..h {
++        let n = ((y + r + 1).min(h) - y.saturating_sub(r)) as f64;
++        for x in 0..w {
++            if y + r < h {
++                sums[x] += mid[(y + r) * w + x] as f64
++            }
++            if y > r {
++                sums[x] -= mid[(y - r - 1) * w + x] as f64
++            }
++            src[y * w + x] = (sums[x] / n) as f32;
++        }
++    }
++}
++
++// Each 4x4 cell gets local variance, one-pixel differences and a second
++// difference. Premultiplied RGBA ensures invisible RGB never creates detail.
++fn features(im: &Input) -> Weights {
++    use glam::Vec4;
++    let (w, h) = im.dimensions();
++    let mut out = Weights::new(w, h);
++    let at = |x, y| Vec4::from(im.get_pixel(x, y).0);
++    for y in (0..h).step_by(4) {
++        for x in (0..w).step_by(4) {
++            let mut sum = Vec4::ZERO;
++            let mut sq = sum;
++            let mut edge = 0.;
++            let mut high = 0.;
++            let mut alpha = 0.;
++            let mut n = 0.;
++            for j in y..(y + 4).min(h) {
++                for i in x..(x + 4).min(w) {
++                    let p = at(i, j);
++                    let r = at((i + 1).min(w - 1), j);
++                    let d = at(i, (j + 1).min(h - 1));
++                    let l = at(i.saturating_sub(1), j);
++                    let u = at(i, j.saturating_sub(1));
++                    sum += p;
++                    sq += p * p;
++                    n += 1.;
++                    edge += (p - r).abs().max((p - d).abs()).max_element();
++                    high += (4. * p - r - l - u - d).abs().max_element();
++                    alpha += (p.w - r.w).abs().max((p.w - d.w).abs());
++                }
++            }
++            let avg = sum / n;
++            let sigma = (sq / n - avg * avg).max_element().max(0.).sqrt();
++            let s = 3. * sigma + (2. * edge + high + alpha) / n;
++            let value = s / (0.35 + s);
++            for j in y..(y + 4).min(h) {
++                span(&mut out, j as usize, x as f32, (x + 4) as f32, value)
++            }
++        }
++    }
++    blur(&mut out, &mut Weights::new(w, h), 3);
++    out
++}
+--- a/src/init.rs
++++ b/src/init.rs
+@@ -25,6 +25,15 @@
+     n: usize,
+     seed: u64,
+ ) -> Ir {
++    init_with_focus(input, n, seed, None)
++}
++
++pub fn init_with_focus(
++    input: &ImageBuffer<Rgba<f32>, Vec<f32>>,
++    n: usize,
++    seed: u64,
++    weights: Option<&crate::focus::Weights>,
++) -> Ir {
+     let dims = UVec2::from(input.dimensions());
+     let canvasf = dims.as_vec2();
+ 
+@@ -32,7 +41,7 @@
+     let background = background_color(input);
+ 
+     tracing::debug!("blue noise");
+-    let splats = splats(input, n, seed);
++    let splats = splats_with_focus(input, n, seed, weights);
+ 
+     Ir {
+         aspect_ratio: canvasf.x / canvasf.y,
+@@ -46,6 +55,15 @@
+     n: usize,
+     seed: u64,
+ ) -> Box<[Splat]> {
++    splats_with_focus(input, n, seed, None)
++}
++
++pub fn splats_with_focus(
++    input: &ImageBuffer<Rgba<f32>, Vec<f32>>,
++    n: usize,
++    seed: u64,
++    weights: Option<&crate::focus::Weights>,
++) -> Box<[Splat]> {
+     let dims = UVec2::from(input.dimensions());
+ 
+     let canvasf = dims.as_vec2();
+@@ -58,13 +76,19 @@
+     let half_extent = size * canvasf * scale * 0.5;
+ 
+     let no_gen = no_gen_mask(input);
+-    let points = blue_noise(dims, &no_gen, n, seed);
++    let points = blue_noise(dims, &no_gen, n, seed, weights);
+     tracing::debug!(count = points.len(), "sampled splats");
+ 
+     points
+         .iter()
+         .map(|&p| {
+-            let color = kernel_mean(input, p, half_extent);
++            let factor = weights.map_or(1., |map| {
++                let x = (p.x as u32).min(dims.x - 1);
++                let y = (p.y as u32).min(dims.y - 1);
++                map.get_pixel(x, y)[0].sqrt().recip().clamp(0.1, 3.0)
++            });
++            let color = kernel_mean(input, p, half_extent * factor);
++            let scale = scale * factor;
+             Splat {
+                 pos: Vec2::new(p.x, canvasf.y - p.y) / canvasf,
+                 size,
+@@ -258,6 +282,7 @@
+     no_gen: &[bool],
+     n: usize,
+     seed: u64,
++    weights: Option<&crate::focus::Weights>,
+ ) -> Vec<Vec2> {
+     let w = dims.x as usize;
+     let (wf, hf) = (dims.x as f32, dims.y as f32);
+@@ -267,6 +292,18 @@
+     if allowed.is_empty() {
+         return Vec::new();
+     }
++    // Sample only eligible pixels. Prefix sums in f64 retain small masses
++    // on large images, even with a strong concentrated highlight.
++    let mass = weights.map(|map| {
++        let mut acc = 0.0f64;
++        allowed
++            .iter()
++            .map(|&idx| {
++                acc += map.as_raw()[idx as usize] as f64;
++                acc
++            })
++            .collect::<Vec<f64>>()
++    });
+     let cell = (wf * hf / n.max(1) as f32).sqrt().max(1.0) * 0.5;
+     let gw = (wf / cell).ceil() as i32 + 1;
+     let gh = (hf / cell).ceil() as i32 + 1;
+@@ -277,8 +314,13 @@
+         let mut best = Vec2::ZERO;
+         let mut best_dist = -1.0f32;
+         for _ in 0..CANDIDATES {
+-            let idx =
+-                allowed[rng.random_range(0..allowed.len())] as usize;
++            let choice = if let Some(mass) = &mass {
++                let u = rng.random::<f64>() * mass[allowed.len() - 1];
++                mass.partition_point(|&m| m <= u).min(allowed.len() - 1)
++            } else {
++                rng.random_range(0..allowed.len())
++            };
++            let idx = allowed[choice] as usize;
+             let p = Vec2::new(
+                 (idx % w) as f32 + rng.random::<f32>(),
+                 (idx / w) as f32 + rng.random::<f32>(),
+@@ -297,6 +339,10 @@
+                     }
+                 }
+             }
++            if let Some(map) = weights {
++                // Desired linear spacing is proportional to 1/sqrt(density).
++                dist *= map.as_raw()[idx];
++            }
+             if dist > best_dist {
+                 best_dist = dist;
+                 best = p;
+--- a/src/learn/bind_groups.rs
++++ b/src/learn/bind_groups.rs
+@@ -48,6 +48,7 @@
+             .bindgroup("base_ro", &pipelines.layout_base_ro)
+             .push_entry_buffer(&buffers.info)
+             .push_entry_texture_view(&reference_view)
++            .push_entry_texture_view(&buffers.focus.create_view(&Default::default()))
+             .build();
+ 
+         let reference_original_view = buffers
+--- a/src/learn/buffers.rs
++++ b/src/learn/buffers.rs
+@@ -20,6 +20,7 @@
+ pub struct Buffers {
+     pub info: Buffer,
+     pub reference: Texture,
++    pub focus: Texture,
+ 
+     pub preprocess_reference_original: Texture,
+     pub preprocess_blur_map: Texture,
+@@ -91,6 +92,11 @@
+             TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+         );
+ 
++        let focus = create_canvas_texture(
++            "focus",
++            TextureFormat::R32Float,
++            TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
++        );
+         let preprocess_reference_original = create_canvas_texture(
+             "preprocess_reference_original",
+             TextureFormat::Rgba32Float,
+@@ -202,6 +208,7 @@
+         Self {
+             info,
+             reference,
++            focus,
+             preprocess_reference_original,
+             preprocess_blur_map,
+             preprocess_blur_h_out,
+--- a/src/learn/gpu_types.rs
++++ b/src/learn/gpu_types.rs
+@@ -24,8 +24,9 @@
+     pub lr: Lr,
+     // offset 80, size 4, align 4
+     pub splats_count: u32,
+-    // offset 84, size 12 (align 16)
+-    pub _pad: [u8; 12],
++    pub focus_on: u32,
++    // offset 88, size 8 (align 16)
++    pub _pad: [u8; 8],
+ }
+ 
+ #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+--- a/src/learn/pipelines.rs
++++ b/src/learn/pipelines.rs
+@@ -98,6 +98,9 @@
+         let layout_base_ro = gpu
+             .bindgroup_layout("base_ro")
+             .push_buffer_storage(true, None)
++            .push_texture_2d(TextureSampleType::Float {
++                filterable: false,
++            })
+             .push_texture_2d(TextureSampleType::Float {
+                 filterable: false,
+             })
+--- a/src/learn/ui.rs
++++ b/src/learn/ui.rs
+@@ -254,6 +254,11 @@
+                 self.state = State::Stop;
+                 true
+             }
++            Cmd::SetFocus { weights } => {
++                self.learner.set_focus(weights.as_deref());
++                self.repaint();
++                false
++            }
+             Cmd::SetBackground { background } => {
+                 self.learner.set_background(background);
+                 if self.learner.run_render() {
+@@ -317,6 +322,9 @@
+ }
+ 
+ pub enum Cmd {
++    SetFocus {
++        weights: Option<Arc<crate::focus::Weights>>,
++    },
+     Stop,
+     SetBackground {
+         background: Vec4,
+--- a/src/learn.rs
++++ b/src/learn.rs
+@@ -95,6 +95,7 @@
+             tile_dims: canvas.div_ceil(TILE_SIZE),
+             lr,
+             splats_count: 0,
++            focus_on: 0,
+             _pad: Default::default(),
+         };
+ 
+@@ -146,7 +147,11 @@
+     /// or UI can consume historical loss. Per-step pixel gradients and tile
+     /// losses (including the value used for PSNR) are still computed.
+     pub fn run_final_refinement(
+-        &mut self, iters: u32, lr: f32, anneal_to: f32, seed: u64,
++        &mut self,
++        iters: u32,
++        lr: f32,
++        anneal_to: f32,
++        seed: u64,
+     ) {
+         self.run_impl(
+             scheduler::default(iters, lr, Some(anneal_to), None, seed),
+@@ -457,6 +462,17 @@
+         self.write_splats(self.info.splats_count, splats)
+     }
+ 
++    pub fn set_focus(&mut self, map: Option<&crate::focus::Weights>) {
++        if let Some(map) = map {
++            let dims = self.info.canvas.dims;
++            assert_eq!(map.dimensions(), (dims.x, dims.y));
++            self.gpu.texture_write_image(map, &self.buffers.focus, true);
++        }
++        self.info.focus_on = u32::from(map.is_some());
++        self.sync_info();
++        self.clear_loss_agg();
++    }
++
+     pub fn set_blur_map(
+         &mut self,
+         blur_map: &ImageBuffer<Luma<u16>, Vec<u16>>,
+@@ -515,7 +531,12 @@
+ 
+ /// step
+ impl Learner {
+-    fn step(&mut self, iter_num: u32, lr_scale: f32, history: bool) -> CommandBuffer {
++    fn step(
++        &mut self,
++        iter_num: u32,
++        lr_scale: f32,
++        history: bool,
++    ) -> CommandBuffer {
+         let mut encoder = self.gpu.device().create_command_encoder(
+             &CommandEncoderDescriptor {
+                 label: Some("step encoders;"),
+@@ -668,7 +689,12 @@
+         };
+         if !standalone {
+             // Resolve the same set of timestamp slots even on the fast path.
+-            learn_write_ts!(LearnTimestamps, self.learn_profiling, pass, loss_agg);
++            learn_write_ts!(
++                LearnTimestamps,
++                self.learn_profiling,
++                pass,
++                loss_agg
++            );
+             return;
+         }
+         // Group 0 (base_ro) is shared with the render pipeline.
+@@ -793,7 +819,14 @@
+                 depth_slice: None,
+                 resolve_target: None,
+                 ops: Operations {
+-                    load: LoadOp::Clear(Color::RED),
++                    load: LoadOp::Clear(if self.info.focus_on != 0 {
++                        Color {
++                            r: 1024.,
++                            ..Color::RED
++                        }
++                    } else {
++                        Color::RED
++                    }),
+                     store: Default::default(),
+                 },
+             })],
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4,6 +4,7 @@
+ 
+ pub mod app;
+ pub mod constants;
++pub mod focus;
+ pub mod gpu;
+ pub mod init;
+ pub mod ir;
+--- a/src/shaders/learn_backward.wesl
++++ b/src/shaders/learn_backward.wesl
+@@ -21,6 +21,7 @@
+ var<storage, read> info: Info;
+ @group(0) @binding(1)
+ var reference: texture_2d<f32>;
++@group(0) @binding(2) var focus_weights: texture_2d<f32>;
+ 
+ // engine space
+ @group(1) @binding(0)
+@@ -97,12 +98,17 @@
+         let actual = textureLoad(pixels, px_pos, 0);
+         let expected = textureLoad(reference, px_pos, 0);
+         let pixel_loss = loss(actual, expected);
++        // Report unweighted loss. Weight migration more strongly than Adam.
+         block_loss += pixel_loss * pixel_norm;
++        var priority = 1.0;
++        if info.focus_on != 0u {
++            priority = textureLoad(focus_weights, px_pos, 0).r;
++        }
+         if update_history != 0u {
+-            let min_loss = min(pixel_loss, textureLoad(history_in, px_pos, 0).x);
++            let min_loss = min(pixel_loss * priority, textureLoad(history_in, px_pos, 0).x);
+             textureStore(history_out, px_pos, vec4f(min_loss, 0., 0., 0.));
+         }
+-        b.pixel_grad = loss_grad(actual, expected, pixel_norm);
++        b.pixel_grad = loss_grad(actual, expected, pixel_norm) * clamp(sqrt(priority), 0.3, 3.0);
+         b.log_total = textureLoad(log_transmittance, px_pos, 0).x;
+     }
+ 
+--- a/src/shaders/libs/types.wesl
++++ b/src/shaders/libs/types.wesl
+@@ -9,6 +9,7 @@
+     tile_dims: vec2u,
+     lr: Lr,
+     splats_count: u32,
++    focus_on: u32,
+ }
+ 
+ struct Canvas {
+--- a/src/shaders/loss_agg.wesl
++++ b/src/shaders/loss_agg.wesl
+@@ -12,6 +12,7 @@
+ var<storage, read> info: Info;
+ @group(0) @binding(1)
+ var reference: texture_2d<f32>;
++@group(0) @binding(2) var focus_weights: texture_2d<f32>;
+ 
+ @group(1) @binding(0)
+ var pixels: texture_2d<f32>;
+@@ -29,7 +30,11 @@
+ 
+     let value = textureLoad(pixels, id.xy, 0);
+     let expected = textureLoad(reference, id.xy, 0);
+-    let loss = loss(value, expected);
++    var priority = 1.0;
++    if info.focus_on != 0u {
++        priority = textureLoad(focus_weights, id.xy, 0).r;
++    }
++    let loss = loss(value, expected) * priority;
+ 
+     let prev = textureLoad(loss_agg_prev, id.xy, 0);
+     textureStore(loss_agg_temp_out, id.xy,
+--- /dev/null
++++ b/tests/editor.rs
+@@ -0,0 +1,97 @@
++// SPDX-License-Identifier: MPL-2.0
++//! Drive the same drawing code as the native window, with a mock command channel.
++pub use mw_splat::{focus, learn, utils};
++mod app {
++    pub mod project {
++        use super::super::*;
++        pub struct Checkpoint {
++            pub focus: focus::Config,
++        }
++        pub struct Mock {
++            pub cmd_tx: std::sync::mpsc::Sender<learn::ui::Cmd>,
++        }
++        pub struct Project {
++            pub reference: image::ImageBuffer<image::Rgba<f32>, Vec<f32>>,
++            pub current: Checkpoint,
++            pub learner: Mock,
++            pub weights: Option<std::sync::Arc<focus::Weights>>,
++            pub focus_editor: Option<super::super::editor::Editor>,
++        }
++    }
++}
++mod editor {
++    include!("../src/app/ui/focus_editor.rs");
++
++    fn draw(
++        ec: &egui::Context,
++        e: &mut Editor,
++        im: &Input,
++        events: Vec<egui::Event>,
++    ) {
++        let input = egui::RawInput {
++            screen_rect: Some(Rect::from_min_size(
++                Pos2::ZERO,
++                Vec2::new(400., 300.),
++            )),
++            events,
++            ..Default::default()
++        };
++        let _ = ec.run_ui(input, |ui| e.canvas(ui, im));
++    }
++    fn click(p: Pos2, pressed: bool) -> egui::Event {
++        egui::Event::PointerButton {
++            pos: p,
++            button: Button::Primary,
++            pressed,
++            modifiers: Default::default(),
++        }
++    }
++
++    #[test]
++    fn drag_and_preview() {
++        use crate::app::project::{Checkpoint, Mock};
++        use egui::Event::PointerMoved;
++        let (cmd_tx, _) = std::sync::mpsc::channel();
++        let mut project = Project {
++            reference: ImageBuffer::from_pixel(
++                400,
++                300,
++                Rgba([0.25, 0.2, 0.1, 0.5]),
++            ),
++            current: Checkpoint {
++                focus: Config::default(),
++            },
++            learner: Mock { cmd_tx },
++            weights: None,
++            focus_editor: None,
++        };
++        let mut e = Editor::new(&project);
++        let ctx = egui::Context::default();
++        let im = &project.reference;
++        let a = Pos2::new(80., 60.);
++        let b = Pos2::new(200., 60.);
++        let c = Pos2::new(230., 190.);
++        draw(&ctx, &mut e, im, vec![]);
++        for tool in [Tool::Rect, Tool::Lasso, Tool::Brush] {
++            e.tool = tool;
++            draw(&ctx, &mut e, im, vec![PointerMoved(a), click(a, true)]);
++            draw(&ctx, &mut e, im, vec![PointerMoved(b)]);
++            draw(&ctx, &mut e, im, vec![PointerMoved(c)]);
++            draw(&ctx, &mut e, im, vec![click(c, false)]);
++            let s = e.config.strokes.last().unwrap();
++            assert_eq!(s.tool, tool);
++            assert!((s.points[0][1] - 60.).abs() < 2.);
++            let map = e.config.build(im).unwrap().unwrap();
++            assert!(map[(140, 85)][0] > map[(345, 255)][0]);
++            let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
++                e.heat = Some(Editor::preview(ui, im, Some(&map)));
++            });
++            draw(&ctx, &mut e, im, vec![]);
++        }
++        assert_eq!(e.config.strokes.len(), 3);
++        project.focus_editor = Some(e);
++        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
++            settings(&mut project, ui)
++        });
++    }
++}
+--- /dev/null
++++ b/tests/focus.rs
+@@ -0,0 +1,126 @@
++// SPDX-License-Identifier: MPL-2.0
++use image::{ImageBuffer, Rgba};
++use mw_splat::{
++    focus::{Config, Mode, Stroke, Tool},
++    init::splats_with_focus,
++};
++
++fn demo() -> ImageBuffer<Rgba<f32>, Vec<f32>> {
++    ImageBuffer::from_pixel(80, 64, Rgba([0.3, 0.2, 0.5, 1.0]))
++}
++fn rect_profile() -> Config {
++    Config {
++        mode: Mode::Manual,
++        width: 80,
++        height: 64,
++        gain: 12.,
++        feather: 0,
++        strokes: vec![Stroke {
++            tool: Tool::Rect,
++            points: vec![[20., 20.], [0., 0.]],
++            radius: 0.,
++            value: 1.,
++        }],
++        ..Config::default()
++    }
++}
++#[test]
++fn off_is_unweighted() {
++    assert!(Config::default().build(&demo()).unwrap().is_none());
++}
++#[test]
++fn manual_y_axis_and_density() {
++    let input = demo();
++    let map = rect_profile().build(&input).unwrap().unwrap();
++    assert!((map[(3, 3)][0] / map[(3, 63)][0] - 12.).abs() < 0.001);
++    assert!(
++        (map.iter().map(|x| *x as f64).sum::<f64>() / (80. * 64.) - 1.)
++            .abs()
++            < 1e-5
++    );
++    let a = splats_with_focus(&input, 300, 0, None);
++    let b = splats_with_focus(&input, 300, 0, Some(&map));
++    let hit = |s: &&mw_splat::ir::Splat| {
++        s.pos.x < 0.25 && s.pos.y > 1. - 20. / 64.
++    };
++    assert_eq!(b.len(), 300);
++    assert!(
++        b.iter().filter(hit).count() > a.iter().filter(hit).count() * 3
++    );
++}
++#[test]
++fn lasso_brush_erase_and_feather() {
++    let mut p = rect_profile();
++    p.strokes.push(Stroke {
++        tool: Tool::Lasso,
++        points: vec![[2., 2.], [60., 2.], [2., 50.]],
++        radius: 0.,
++        value: 0.5,
++    });
++    p.strokes.push(Stroke {
++        tool: Tool::Brush,
++        points: vec![[5., 5.], [40., 5.]],
++        radius: 3.,
++        value: 0.,
++    });
++    let map = p.build(&demo()).unwrap().unwrap();
++    assert_eq!(map[(31, 4)], map[(70, 4)]);
++    assert!(map[(29, 12)][0] > map[(31, 4)][0]);
++    assert!(map[(29, 12)][0] < map[(0, 0)][0]);
++    p.feather = 4;
++    let m = p.build(&demo()).unwrap().unwrap();
++    assert!(m[(31, 4)][0] > m[(70, 4)][0]);
++    p.feather = 512;
++    let m = p.build(&demo()).unwrap().unwrap();
++    assert!(m.iter().all(|v| v.is_finite() && (*v - 1.).abs() < 1e-5));
++}
++#[test]
++fn alpha_gate_and_auto() {
++    let mut im = demo();
++    for x in 40..80 {
++        for y in 0..64 {
++            im[(x, y)] = Rgba([0.; 4]);
++        }
++    }
++    let mut p = rect_profile();
++    p.mode = Mode::Auto;
++    let map = p.build(&im).unwrap().unwrap();
++    assert!(map[(38, 20)][0] > map[(10, 20)][0]);
++    let s = splats_with_focus(&im, 100, 8, Some(&map));
++    assert!(s.iter().all(|p| p.pos.x < 0.5));
++    p.mode = Mode::Mixed;
++    let m = p.build(&im).unwrap().unwrap();
++    assert!(m[(3, 3)][0] > m[(3, 40)][0]);
++    let blank = ImageBuffer::from_pixel(80, 64, Rgba([0.; 4]));
++    assert!(
++        p.build(&blank)
++            .unwrap()
++            .unwrap()
++            .iter()
++            .all(|x| x.is_finite() && *x > 0.)
++    );
++}
++#[test]
++fn profile_round_trip_and_rejection() {
++    let p = rect_profile();
++    let mut s = Vec::new();
++    ciborium::into_writer(&p, &mut s).unwrap();
++    let mut p: Config = ciborium::from_reader(&s[..]).unwrap();
++    let j = serde_json::to_string(&p).unwrap();
++    let a: Config = serde_json::from_str(&j).unwrap();
++    assert_eq!(a.build(&demo()).unwrap(), p.build(&demo()).unwrap());
++    p.width = 79;
++    assert!(p.build(&demo()).is_err());
++    p.width = 80;
++    p.strokes[0].points.clear();
++    assert!(p.build(&demo()).is_err());
++    assert!(
++        serde_json::from_str::<Config>(r#"{"mode":"mixed","oops":1}"#)
++            .is_err()
++    );
++    p.strokes.clear();
++    assert!(p.build(&demo()).is_err());
++    p.mode = Mode::Auto;
++    p.gain = 0.;
++    assert!(p.build(&demo()).is_err());
++}

@@ -120,7 +120,7 @@
 
 ### 2D 模拟器 · cage_simulator
 
-工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，frame 看网页，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 用图片或图元 JSON 生成独立工程，keepText 可拆分文字层。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。
+工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，frame 看网页，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 默认 engine=opt1-flash，opt1-plus 为优化前原版，opt1-pro 为实验性，需用户在图元拼图页安装。status 查 fitters，list 查 focusProfiles。支持原图 4–10000 图元、keepText 拆字、reuse 续拟合、blur 模糊图和 createProject=false 仅导出。opt1-pro 用 focus=auto、off、相对 Projects 的配置路径或 focusMap 内联关注配置。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。
 
 ### 独立网页 · cage_browser
 
@@ -560,3 +560,26 @@ status 查模式、在线成员、规则、申请和租约。单 AI 无需申请
 
 - 本地 SessionPipe 的每个请求原有 16 秒期限，长 flow 会被切断（CG110）。0.6.0 对 `cage_flow_run`、`cage_workflow_run`、`cage_genshin_open`、`cage_miliastra_open`、`cage_assistant` 放宽到 **120 秒**。实测一个含 17 秒 sleep 的 flow 成功返回（tookMs 17376）。MCP 客户端自身的 timeout 请设为 ≥120s（测试用 `tests/mcp-client.cjs` 已改为 60s）。
 - `cage_genshin_open {page:"editor"}` 会把 qianxing 的整条路线（约 10 秒）和编辑加载（约 17 秒）连起来，总计约 27 秒，请确保客户端 timeout 足够。
+
+## fit 参数
+
+在「工作台 → 2D 模拟器 → 图元拼图」由用户选择安装工具。AI 可用 `cage_simulator` 查询 `action=status`，从 `fitters` 核对各自的 installed、build、experimental 和能力。旧字段 fit 表示默认 opt1-flash 可用。list 会返回 pictures 和 focusProfiles。图片、关注配置、模糊图和初始图元均使用 Projects 下的相对路径。
+
+```json
+{"action":"fit","path":"art.png","engine":"opt1-flash","count":5000,"iterations":2000,"refine":6000,"redistribute":50,"lr":1.0,"lrRefineTo":0.01,"seed":0,"originalSize":true,"createProject":false}
+```
+
+优化前原版将 engine 改为 opt1-plus。opt1-pro（实验性）可用内联选区或文件。
+
+```json
+{"action":"fit","path":"art.png","engine":"opt1-pro","focus":"art.focus.json","count":5000,"iterations":2000,"refine":6000,"seed":0}
+```
+
+```json
+{"action":"fit","path":"badge.png","engine":"opt1-pro","focusMap":{"mode":"mixed","width":800,"height":600,"gain":12,"detail":1.5,"feather":10,"strokes":[{"tool":"rect","points":[[250,80],[510,300]],"value":1}]}}
+```
+
+- focus 可取 off（默认）、auto 或关注配置文件名。focusMap 可传完整配置，与文件或 auto 互斥。手绘坐标从左上角开始，原图尺寸必须一致。brush 需要 radius，lasso 至少三个点。value 为 0 至 1。
+- count 支持 4 到 10,000，iterations、refine 各最多 6,000。originalSize 默认 true，设为 false 可限制长边为 1600 像素。redistribute 默认 50，lr 默认 1，lrRefineTo 默认 0.01。reuse 指向初始图元 JSON，按已有数量继续训练。blur 指向同尺寸灰度图，可传 blurMax。path 直接传图元 JSON 则跳过训练。
+- createProject 默认为 true。为 false 时只在独立任务目录生成结果与 Lua，无需安装模拟器。keepText 需生成工程。png 可请求额外试玩截图，复杂工程仍按原有规则核对或提示手动检查。注意 warning、project 和 verifiedCount。结果还含 engine、engineBuild、count、fitMs 及 totalMs。fitMs 只统计拟合进程。
+- 已经用户批准并且持有编辑权的主桌面连接也可使用 `cage_studio`，将上面的对象置于 step 的 options。完成后按原流程 handoff。拟合不会替换当前工程。

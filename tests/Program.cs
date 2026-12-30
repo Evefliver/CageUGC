@@ -5,6 +5,10 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if(args is ["--fit-packages",var packagesForFit,var sampleForFit,var profileForFit])
+{
+    await FitChecks.Installed(packagesForFit,sampleForFit,profileForFit);return;
+}
 if(args is ["--test-workspace",var targetSession] && int.TryParse(targetSession,out var activeChild))
 {
     if(!File.Exists(Path.Combine(Store.Root,"studio-test.flag")))throw new Exception("Only an isolated test install.");
@@ -200,6 +204,7 @@ await GestureTests.Run(Check, Reject);
 await ControlTests.Run(Check, Reject);
 await StudioTests.Run(Check, Reject);
 SimulatorTests.Run(Check, Reject);
+FitChecks.Run(Check, Reject);
 await StudioFeatureTests.Run(Check, Reject);
 ReleaseUpdateTests.Run(Check);
 ModernChecks.Run(Check);

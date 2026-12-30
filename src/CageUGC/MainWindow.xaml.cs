@@ -105,9 +105,10 @@ public partial class MainWindow : Window
         StateChanged += (_,_) => RefreshCaption();
         Loaded += (_,_) => RefreshCaption();
         VersionText.ToolTip = Program.Version;
+        var combo=new VersionCombo();
         VersionText.MouseLeftButtonDown+=(_,e)=>
         {
-            if(e.ClickCount==5)ShowPageContent("AUTO-MAS",new MasPage(this).Root,null,null);
+            if(combo.Click(e.Timestamp))ShowPageContent("AUTO-MAS",new MasPage(this).Root,null,null);
         };
         Title = worker ? $"CageUGC 工作台 · 会话 {Sessions.Current}" : "CageUGC · 分身画面";
         if (quietStartup) { ShowActivated = false; WindowState = WindowState.Minimized; }

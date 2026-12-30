@@ -11,6 +11,16 @@ namespace CageUGC;
 internal sealed class SplatPage : IDisposable
 {
     private readonly Window owner;
+    private readonly ComboBox engines=new(){ItemsSource=new[]{"opt1-flash · 默认加速","opt1-plus · 优化前原版","opt1-pro · 实验性"},SelectedIndex=0,Width=185,Margin=new(0,0,6,7)};
+    private readonly TextBlock trade=Note();
+    private readonly ComboBox focus=new(){ItemsSource=new[]{"关闭关注","自动细节","手绘 / 混合配置"},SelectedIndex=1,MinWidth=136,Margin=new(0,0,7,7)};
+    private readonly CheckBox original=new(){Content="使用原图尺寸",IsChecked=true,Margin=new(0,2,0,7)};
+    private readonly TextBlock component=Note(),profileHint=Note("未选择关注配置"),extras=Note();
+    private readonly TextBox interval=Field(50),lr=Field(1),lrEnd=new(){Width=86,Text="0.01",Margin=new(0,0,8,8)},blurMax=Field(255);
+    private readonly Button install,offline,importFocus;
+    private readonly StackPanel focusBox,advanced;
+    private string? profile,restart,blur;
+    private string Engine=>engines.SelectedIndex switch{1=>"opt1-plus",2=>"opt1-pro",_=>"opt1-flash"};
     private readonly Button run,cancel,editor,output,configure,launch,reuse,pick;
     private readonly CheckBox textLayer=new(){Content="保留可编辑文字（纯色底）",Margin=new(0,1,0,6)};
     private readonly CheckBox capture=new(){Content="额外生成试玩对照图（耗时较长）",Margin=new(0,1,0,6)};
@@ -36,27 +46,51 @@ internal sealed class SplatPage : IDisposable
         pick=Button("选择图片 / JSON",Choose,true);
         run=Button("开始拟合",()=>_=Fit(),true);
         cancel=Button("停止",()=>job?.Cancel());
-        editor=Button("原版工具",()=>Try(SplatJob.ShowEditor));
-        editor.ToolTip="打开 mw_splat 原版图形界面，适合手动微调";
+        editor=Button("打开图元编辑器",()=>Try(()=>SplatJob.ShowEditor(Engine)));
+        editor.ToolTip="完整 mw_splat 图形界面，opt1-pro（实验性）可绘制选区并保存关注配置";
+        install=Button("安装",()=>_=Install(false));
+        offline=Button("离线导入",()=>_=Install(true));
+        offline.ToolTip="选择当前版本官方发布页的 opt1-flash 与 opt1-plus 合包或 opt1-pro（实验性）组件 ZIP";
+        importFocus=Button("选择配置",()=>Try(()=>
+        {
+            if(PickFile("关注配置|*.json") is {} file)
+            {
+                profile=file;focus.SelectedIndex=2;
+                profileHint.Text=Path.GetFileName(file);profileHint.ToolTip=file;
+            }
+        }));
+        focusBox=Stack(Title("opt1-pro 关注区域 · 实验性"),Row(focus,importFocus),profileHint,
+            Note("在图元编辑器里打开同一张图，点 Focus areas 标注，再用 Save JSON 导出。自动细节会增强纹理，不识别人脸。"));
+        advanced=Stack(
+            Row(Label("随机种子",seed),Label("重分布间隔",interval),Label("学习率",lr)),
+            Row(Label("精修末值",lrEnd),Label("模糊上限",blurMax)),
+            Row(Button("续拟合 JSON",()=>Try(()=>{restart=PickFile("图元|*.json")??restart;Enable();})),
+                Button("模糊图",()=>Try(()=>{blur=PickFile("图片|*.png;*.bmp;*.jpg;*.jpeg")??blur;Enable();})),
+                Button("清除",()=>{restart=blur=null;Enable();})),extras,
+            Note("续拟合沿用 JSON 中的图元数。直接选择 JSON 只生成工程或 Lua。关闭原图尺寸将长边限制为 1600 像素。"));
         configure=Button("安装模拟器",setup);
         output=Button("查看结果",()=>Try(()=>OpenFolder(folder??SimulatorPackages.Jobs)));
         launch=Button("分身试玩",()=>Try(()=>open(project!)),true);
         reuse=Button("重做导出",()=>Try(()=>Select(Path.Combine(folder!,"splats.json"))));
         reuse.ToolTip="使用本次图元调整扩边、画布高度和每帧数量，不重新拟合";
         var left=new DockPanel{Margin=new(0,0,2,0)};
-        Dock(left,Stack(Title("图片拟合与拼图（实验性）"),Row(pick,editor),source));
+        Dock(left,Stack(Title("图片拟合与拼图"),Row(pick,editor),source));
         var actionBar=Stack(busy,Row(run,cancel,configure),result);
         actionBar.Margin=new(0,9,0,0);
         Dock(left,actionBar,System.Windows.Controls.Dock.Bottom);
         var expanded=Note("高级选项");
         expanded.SetResourceReference(TextBlock.ForegroundProperty,"Ink");
         left.Children.Add(Scroll(Stack(
+            Row(engines,install,offline),component,trade,focusBox,original,
+            Row(Button("套用 5,000 档",()=>{count.Text="5000";iterations.Text="2000";refine.Text="6000";
+                interval.Text="50";lr.Text="1";lrEnd.Text="0.01";seed.Text="0";original.IsChecked=true;
+                blur=restart=null;Enable();})),
             Row(Label("图元数量",count),Label("拟合轮数",iterations),Label("精修轮数",refine)),
             Row(Label("每帧生成",batch),Label("画布高度",height),Label("扩边像素",bleed)),
-            new Expander{Header=expanded,Content=Label("随机种子",seed),Margin=new(0,2,0,7)},
+            new Expander{Header=expanded,Content=advanced,Margin=new(0,2,0,7)},
             Note("按原图比例放入 1600 × 900 画布。接缝明显可上调扩边，轮廓变粗则下调。设为 0 保留原始大小。"),
             create,textLayer,capture,
-            Note("图片只在本机处理，长边最多 1600 像素。项目和 Lua 保存在新目录，导入游戏后需核对模板索引。"),
+            Note("图片只在本机处理，可拟合 4 至 10,000 个图元。项目和 Lua 保存在新目录，导入游戏后需核对模板索引。"),
             Button("所有历史结果",()=>Try(()=>OpenFolder(SimulatorPackages.Jobs))))));
         Content.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(330)});
         Content.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
@@ -80,6 +114,8 @@ internal sealed class SplatPage : IDisposable
             if(!Busy&&e.Data.GetData(DataFormats.FileDrop) is string[] {Length:>0} dropped)Try(()=>Select(dropped[0]));
             e.Handled=true;
         };
+        engines.SelectionChanged+=(_,_)=>Enable();
+        focus.SelectionChanged+=(_,_)=>Enable();
         create.Click+=(_,_)=>Enable();
         Enable();
     }
@@ -93,10 +129,25 @@ internal sealed class SplatPage : IDisposable
     {
         bool json=input?.EndsWith(".json",StringComparison.OrdinalIgnoreCase)==true;
         run.Content=json?"生成工程 / Lua":"开始拟合";
-        run.IsEnabled=!Busy&&input!=null;
+        var id=Engine;
+        bool installed=SplatPackages.Ready(id);
+        string name=SplatPackages.Name(id);
+        engines.IsEnabled=install.IsEnabled=offline.IsEnabled=!Busy;
+        install.Content=installed?"重装":"安装";
+        component.Text=installed?name+" 已安装":name+" 未安装 · 由你选择安装，已有 JSON 可直接导出";
+        trade.Visibility=id!="opt1-pro"?Visibility.Visible:Visibility.Collapsed;
+        trade.Text=id=="opt1-plus"?"与 opt1-flash 一起安装。使用优化前的算法，通常耗时更长。":"与 opt1-plus 一起安装。五档测试合计省时约 41%，结果可能有轻微差异。";
+        focusBox.Visibility=id=="opt1-pro"&&!json?Visibility.Visible:Visibility.Collapsed;
+        profileHint.Visibility=focus.SelectedIndex==2?Visibility.Visible:Visibility.Collapsed;
+        focusBox.IsEnabled=advanced.IsEnabled=!Busy&&!json;
+        original.IsEnabled=!Busy&&!json&&!(id=="opt1-pro"&&focus.SelectedIndex==2||blur!=null);
+        if(!Busy&&!json&&!original.IsEnabled)original.IsChecked=true;
+        extras.Text=string.Join("  ",new[]{restart==null?null:"续拟合 "+Path.GetFileName(restart),
+            blur==null?null:"模糊图 "+Path.GetFileName(blur)}.Where(x=>x!=null));
+        run.IsEnabled=!Busy&&input!=null&&(json||installed);
         cancel.Visibility=Busy?Visibility.Visible:Visibility.Collapsed;
         busy.Visibility=cancel.Visibility;busy.IsIndeterminate=Busy;
-        editor.IsEnabled=!Busy&&SplatJob.Available;
+        editor.IsEnabled=!Busy&&installed;
         pick.IsEnabled=!Busy;
         launch.IsEnabled=!Busy&&project!=null;
         output.IsEnabled=reuse.IsEnabled=!Busy&&folder!=null;
@@ -123,6 +174,10 @@ internal sealed class SplatPage : IDisposable
         string message=json?$"已读入 {SplatPicture.Read(file).Splats.Length} 个图元，生成时跳过拟合。":"图片已选中，可调整参数后开始。";
         if(!json&&Path.GetExtension(file).ToLowerInvariant() is not (".jpg" or ".jpeg" or ".png" or ".bmp"))
             throw new CageException("CG584","不支持这种图片格式。");
+        if(input!=null&&input!=file)
+        {
+            restart=blur=profile=null;profileHint.Text="未选择关注配置";profileHint.ToolTip=null;
+        }
         input=file;folder=null;project=null;
         source.Text=Path.GetFileName(file);source.ToolTip=file;
         badge.Text="";image.Source=null;previewHint.Visibility=Visibility.Visible;
@@ -144,6 +199,34 @@ internal sealed class SplatPage : IDisposable
         preview.DecodePixelWidth=1540;preview.EndInit();preview.Freeze();
         image.Source=preview;previewHint.Visibility=Visibility.Collapsed;
     }
+    private string? PickFile(string filter)
+    {
+        var picker=new OpenFileDialog{Filter=filter};
+        return picker.ShowDialog(owner)==true?picker.FileName:null;
+    }
+    private async Task Install(bool fromFile)
+    {
+        if(Busy)return;
+        try
+        {
+            string id=Engine,name=SplatPackages.Name(id);
+            var info=SplatPackages.Lookup(id);
+            string? local=fromFile?PickFile($"{info.Archive}|*.zip"):null;
+            if(fromFile&&local==null)return;
+            if(!fromFile&&MessageBox.Show(owner,$"从 CageUGC 官方 GitHub 发布页下载并安装 {name}？\n{info.Build} · {info.Bytes/1048576d:0.0} MiB\n{(id=="opt1-pro"?"单独安装实验性工具。":"同时安装 opt1-flash 和 opt1-plus。")}保留工程。","安装图元工具",MessageBoxButton.OKCancel,MessageBoxImage.Information)!=MessageBoxResult.OK)return;
+            using var op=new CancellationTokenSource();
+            job=op;Enable();
+            Color(result,"正在准备 "+name);
+            var report=new Progress<UpdateStep>(step=>{if(job==op)Color(result,step.Label,"Accent");});
+            await Task.Run(()=>SplatPackages.Install(id,local,report,op.Token),op.Token);
+            Color(result,name+" 已安装并通过校验。","Success");
+        }
+        catch(OperationCanceledException){Color(result,"已取消安装。");}
+        catch(Exception ex){Color(result,"未能安装。"+CageException.From(ex).Message+" 可从当前发布页下载组件 ZIP 后离线导入。","Warning");}
+        finally{job=null;Enable();}
+    }
+    private static double DecimalValue(TextBox field)=>double.TryParse(field.Text.Trim(),NumberStyles.Float,CultureInfo.InvariantCulture,out var n)?n:
+        throw new CageException("CG584","学习率需为数字，小数点请用英文句点。");
     private async Task Fit()
     {
         if(Busy||input==null)return;
@@ -153,7 +236,12 @@ internal sealed class SplatPage : IDisposable
                 throw new CageException("CG584","请输入 0 到 8 的扩边像素。");
             bool json=Path.GetExtension(input).Equals(".json",StringComparison.OrdinalIgnoreCase);
             var options=new SplatOptions(json?128:Number(count),json?400:Number(iterations),json?180:Number(refine),Number(batch),
-                json?73:Number(seed),Number(height),pad,Capture:capture.IsChecked==true,KeepText:textLayer.IsEnabled&&textLayer.IsChecked==true);
+                json?73:Number(seed),Number(height),pad,Capture:capture.IsChecked==true,KeepText:textLayer.IsEnabled&&textLayer.IsChecked==true,
+                Engine:Engine,OriginalSize:original.IsChecked==true,
+                Redistribute:json?50:Number(interval),Lr:json?1:DecimalValue(lr),RefineTo:json?0.01:DecimalValue(lrEnd),
+                Reuse:json?null:restart,Blur:json?null:blur,BlurMax:json?255:Number(blurMax),
+                Focus:json||Engine!="opt1-pro"?"off":focus.SelectedIndex switch {
+                    1=>"auto",2=>profile??throw new CageException("CG584","请先选择关注配置。"),_=>"off"});
             options.Validate();
             job=new();Enable();
             var stop=job.Token;
@@ -173,7 +261,8 @@ internal sealed class SplatPage : IDisposable
             if(files.Count==0){image.Source=null;previewHint.Text="已生成图元脚本";previewHint.Visibility=Visibility.Visible;}
             ShowChoices();
             string quality=outcome.FitPsnr is { } psnr?$"    拟合 PSNR {psnr:0.0} dB":"";
-            badge.Text=$"{outcome.Count} 个图元    {outcome.TextLayers} 个文字层    {outcome.Frames} 帧    共 {outcome.TotalMs/1000.0:0.0} 秒{quality}";
+            string engine=outcome.Engine=="json"?"JSON":SplatPackages.Name(outcome.Engine);
+            badge.Text=$"{engine}    {outcome.Count} 个图元    {outcome.TextLayers} 个文字层    {outcome.Frames} 帧    共 {outcome.TotalMs/1000.0:0.0} 秒{quality}";
             Color(result,outcome.Warning??(project!=null?$"已生成独立工程，模板索引 {outcome.Template}。"+(outcome.TextLayers>0?"拟合预览只显示底图，请在分身试玩中检查文字。":options.KeepText?"未找到可靠的纯色底文字，已按原图拟合。":""):"已生成图元和 Lua。请填写图片模板编号。"),
                 outcome.Warning==null?"Success":"Warning");
         }

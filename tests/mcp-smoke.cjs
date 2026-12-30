@@ -44,7 +44,7 @@ function request(method, params) {
   checks.push("stdio handshake");
   child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const listing = (await request("tools/list", {})).result.tools;
-  assert.match(handshake.result.serverInfo.version, /^1\.3\.0\+/);
+  assert.match(handshake.result.serverInfo.version, /^1\.4\.0\+/);
   assert.equal(new Set(listing.map(tool => tool.name)).size, listing.length);
   const launch = listing.find(t => t.name === "cage_launch");
   assert.deepEqual(launch.inputSchema.properties.gamePathChoice.enum, ["detected", "launcher"]);
@@ -59,6 +59,12 @@ function request(method, params) {
     assert(listing.some(tool => tool.name === name), name);
   assert.deepEqual(listing.find(tool => tool.name === "cage_window_capture").inputSchema.required, ["window"]);
   checks.push("game path confirmation, window capture and automation schemas");
+  const fitSchema = listing.find(tool => tool.name === "cage_simulator").inputSchema.properties;
+  assert.deepEqual(fitSchema.engine.enum, ["opt1-flash", "opt1-plus", "opt1-pro"]);
+  assert.equal(fitSchema.engine.default, "opt1-flash");
+  assert.equal(fitSchema.count.maximum, 10000);
+  assert.ok(fitSchema.focus && fitSchema.focusMap && fitSchema.createProject && fitSchema.originalSize);
+  checks.push("opt1-flash default and optional experimental opt1-pro fit schema");
   const uiSchema = listing.find(tool => tool.name === "cage_ui").inputSchema;
   assert.deepEqual(uiSchema.required, ["action"]);
   for (const action of ["observe", "invoke", "set_value", "wait"]) assert(uiSchema.properties.action.enum.includes(action), action);
@@ -87,7 +93,7 @@ function request(method, params) {
   assert.equal(keyboard.maxChord,12);
   for (const key of ["NumPadEnter","RAlt","RShift","LWin","PrintScreen","Pause","ScrollLock","Slash","F24","NumPad9"])
     assert(keyboard.keys.some(k=>k.name===key), key);
-  checks.push("offline keyboard inventory, aliases and 1.3.0 handshake");
+  checks.push("offline keyboard inventory, aliases and 1.4.0 handshake");
   assert.equal((await get("cage_tool_catalog")).count, listing.length);
   assert.ok((await get("cage_workflow_list")).workflows.some(flow => flow.name === "genshin.editor" && flow.stateDriven));
   const operate = listing.find(t => t.name === "cage_operate");

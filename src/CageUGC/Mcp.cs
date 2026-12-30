@@ -139,9 +139,16 @@ internal static class Mcp
                 value = new { type = new[] { "string", "number" } }, timeoutMs = DefaultRange(0,8000,1200), returnState = FlagField,
                 until = new { type = "string", @enum = new[] { "exists", "gone", "enabled", "disabled", "focused", "value_equals", "value_contains", "title_contains", "changed" } } }, "action"),
 
-        Declare("cage_simulator","工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，package 传最新 revision，调用已绑定的离线编辑器在隔离目录生成独立超限 GIL。核对 receipt、notes、check，成功仅表示文件已回读。frame 默认看无损 PNG，png=false 改用 JPEG，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 用图片或图元 JSON 生成独立工程，keepText 可拆分文字层。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。",false,
+        Declare("cage_simulator","工作台中的 2D 模拟器和图元拼图。status 查安装、运行和拟合组件，list 列相对 Projects 的文件。open 打开，preview 启动可见试玩，package 传最新 revision，调用已绑定的离线编辑器在隔离目录生成独立超限 GIL。核对 receipt、notes、check，成功仅表示文件已回读。frame 默认看无损 PNG，png=false 改用 JPEG，inspect 取 revision 和节点。schema 可传 operation=studio_patch、studio_play、studio_export 等，按 usage 和 allowed 使用当前上游定义。编辑或切换已有工程前核对数字 revision。patch 传 change，play 传 operation 和 options，shot 取试玩 PNG。fit 默认 engine=opt1-flash，opt1-plus 为优化前原版，opt1-pro 为实验性，需用户在图元拼图页安装。status 查 fitters，list 查 focusProfiles。支持原图 4–10000 图元、keepText 拆字、reuse 续拟合、blur 模糊图和 createProject=false 仅导出。opt1-pro 用 focus=auto、off、相对 Projects 的配置路径或 focusMap 内联关注配置。导入会结束试玩，导出只写新文件。详见 simulator、simulate、splat、exchange 主题。",false,
             new {action=new {type="string",@enum=SimulatorTool.Actions},path=TextField,operation=TextField,revision=NumberField,
-                change=new {type="object"},options=new {type="object"},detail=FlagField,png=FlagField,keepText=FlagField,count=DefaultRange(4,4096,128),
+                change=new {type="object"},options=new {type="object"},detail=FlagField,png=FlagField,keepText=FlagField,count=DefaultRange(4,10000,128),
+                engine=new {type="string",@enum=new[]{"opt1-flash","opt1-plus","opt1-pro"},@default="opt1-flash",description="opt1-flash 默认加速，opt1-plus 原版，opt1-pro 实验性，必须由用户在软件内安装"},
+                focus=new{type="string",description="opt1-pro 的 off、auto 或相对 Projects 的关注 JSON 路径"},
+                focusMap=new{type="object",description="opt1-pro 的内联配置，用 mode、width、height、gain、detail、feather、strokes 标注原图像素坐标"},
+                createProject=FlagField,originalSize=FlagField,redistribute=DefaultRange(0,int.MaxValue,50),
+                lr=new{type="number",exclusiveMinimum=0,maximum=100,@default=1.0},
+                lrRefineTo=new{type="number",minimum=0,maximum=100,@default=0.01},
+                reuse=TextField,blur=TextField,blurMax=DefaultRange(0,65535,255),
                 iterations=DefaultRange(1,6000,400),refine=DefaultRange(0,6000,180),batch=DefaultRange(1,128,32),
                 height=DefaultRange(32,3600,900),seed=DefaultRange(0,int.MaxValue,73),bleed=new {type="number",minimum=0,maximum=8,@default=5}},"action"),
         Declare("cage_browser","操作分身内本连接的独立网页。open 仅接受 HTTP(S) url。observe、wait 使用 page，读 rev、elements 和 text。click、fill、select 传最新 rev 和 ref 或唯一 name，可加 role。scroll、back、forward、reload 也需要 rev。操作前需网页在前台。检查 submitted 和 state，fill、select 另看 valueVerified（事件触发后立即核对控件，不回传输入框原文）。失败先重新观察。close 关闭该页。不可执行任意脚本或填写密码框。",false,
@@ -257,7 +264,7 @@ internal static class Mcp
                     "connect","disconnect","tools","share","unshare"),port=Range(1024,65535),autoStart=FlagField,
                 client=TextField,worker=TextField,scopes=new{type="array",maxItems=7,items=Choice("status","screen","control","audio","simulator","extensions","editor")},
                 config=new{type="object",additionalProperties=true},provider=TextField,tool=TextField,page=Choice("api","providers","help")},"action"),
-        Declare(SetupCoach.Studio,"主桌面 2D 创作，不控制其他程序。先 status，begin 请求用户批准，用同一连接 cage_doctor approval 核对 ticket，再查 mine。step 的 options 使用 cage_simulator 参数，先 inspect，写入带 revision，package 生成独立测试关。完成后必须 handoff，可传 play=true 打开内嵌试玩并交还用户。release 放弃控制，保留修改。暂停、接管、断线、空闲 90 秒会解锁。",false,
+        Declare(SetupCoach.Studio,"主桌面 2D 创作，不控制其他程序。先 status，begin 请求用户批准，用同一连接 cage_doctor approval 核对 ticket，再查 mine。step 的 options 使用 cage_simulator 参数，fit 可选 opt1-flash、opt1-plus 或实验性 opt1-pro，先 inspect，写入带 revision，package 生成独立测试关。完成后必须 handoff，可传 play=true 打开内嵌试玩并交还用户。release 放弃控制，保留修改。暂停、接管、断线、空闲 90 秒会解锁。",false,
             new{action=Choice("status","begin","step","handoff","release"),options=new{type="object",additionalProperties=true},play=FlagField},"action"),
         Declare(SetupCoach.Lens,"主窗口 2D 模拟器同步预览。open 打开独立窗口，连接分身时跟随分身，否则使用本机编辑器。status 查就绪，frame 返回无损 PNG。point 用 x、y，circle 画外接矩形内的椭圆，arrow 从 x、y 指向 endX、endY。所有标记及 undo、clear 必须带最新 frame 的 source、width、height，坐标为原图像素。zoom 的 percent 为 0 适应或 25 到 400。close 只关预览。标记不写入工程。",false,
             new{action=Choice("status","open","close","frame","point","circle","arrow","undo","clear","zoom"),
@@ -336,7 +343,7 @@ internal static class Mcp
 
     internal static JsonElement Arguments(JsonElement node) => Member(node, "arguments");
 
-    private static JsonElement Member(JsonElement node, string name) =>
+    internal static JsonElement Member(JsonElement node, string name) =>
         node.ValueKind == JsonValueKind.Object && node.TryGetProperty(name, out var field) ? field : default;
 
     internal static async Task<int> Run(int? session)

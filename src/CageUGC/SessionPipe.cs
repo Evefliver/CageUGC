@@ -64,6 +64,7 @@ internal sealed partial class SessionPipe(Func<JsonElement, CancellationToken, T
 
     internal static int ExecutionSeconds(JsonElement call) => McpCatalog.ResolveAlias(Mcp.Str(call, "name")) switch
     {
+        SetupCoach.Studio when Mcp.Str(Mcp.Member(Mcp.Arguments(call),"options"),"action")=="fit"=>460,
         SetupCoach.Studio=>180,
         SetupCoach.Ai or SetupCoach.Extensions or SetupCoach.Editor or SetupCoach.Mas or SetupCoach.Lens or SetupCoach.Maintenance=>120,
         SetupCoach.Team or SetupCoach.Doctor=>32,

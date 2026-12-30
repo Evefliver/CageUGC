@@ -70,6 +70,22 @@ internal static class SimulatorTool
         "play","shot","logic","configure","fit","close","schema","import","export","testLogic","package"];
     internal static readonly string[] Plays=["start","step","pause","resume","stop","get","device","view","key","pointer","click","fps","serverGet","serverSet","serverSend"];
     private static readonly SemaphoreSlim Gate=new(1,1);
+    internal static SplatOptions FitOptions(JsonElement args)
+    {
+        string? Asset(string key)=>Mcp.Str(args,key) is {} name?SimulatorFiles.Project(name,image:true):null;
+        string focus=Mcp.Str(args,"focus")??"off";
+        if(focus is not ("off" or "auto"))focus=SimulatorFiles.Project(focus,image:true);
+        var o=new SplatOptions(Mcp.Num(args,"count")??128,Mcp.Num(args,"iterations")??400,Mcp.Num(args,"refine")??180,
+            Mcp.Num(args,"batch")??32,Mcp.Num(args,"seed")??73,Mcp.Num(args,"height")??900,Mcp.Dbl(args,"bleed")??5,
+            Capture:Mcp.Flag(args,"png")==true,KeepText:Mcp.Flag(args,"keepText")==true,
+            Engine:(Mcp.Str(args,"engine")??"opt1-flash").ToLowerInvariant(),Focus:focus,
+            OriginalSize:Mcp.Flag(args,"originalSize")??true,Redistribute:Mcp.Num(args,"redistribute")??50,
+            Lr:Mcp.Dbl(args,"lr")??1,RefineTo:Mcp.Dbl(args,"lrRefineTo")??0.01,Reuse:Asset("reuse"),
+            Blur:Asset("blur"),BlurMax:Mcp.Num(args,"blurMax")??255,
+            FocusMap:args.TryGetProperty("focusMap",out var map)?map.Clone():null);
+        o.Validate();
+        return o;
+    }
     internal static bool Mutates(JsonElement args)=>Mcp.Str(args,"action") is not (null or "status" or "list" or "frame" or "inspect" or "shot" or "logic" or "schema") &&
         !(Mcp.Str(args,"action")=="export" && Mcp.Str(args,"operation") is null or "list" or "preview") &&
         !(Mcp.Str(args,"action")=="play" && Mcp.Str(args,"operation") is "get" or "serverGet");
@@ -83,19 +99,24 @@ internal static class SimulatorTool
         if(!manual&&!main&&Mutates(args))Flows.RequireInput(allowed);
         if(main&&!StudioGuard.Active)throw Bad("本机编辑已交还。");
         if(manual&&StudioGuard.Active&&Mutates(args)&&action!="ink")throw Bad("AI 正在编辑。请先点「立即接管」。");
-        if(action=="list")return ToolResult.From(new {projects=SimulatorFiles.List(),pictures=SimulatorFiles.List(true),imports=SimulatorFiles.List(exchange:true)});
+        if(action=="list")
+        {
+            var pictures=SimulatorFiles.List(true);
+            return ToolResult.From(new {projects=SimulatorFiles.List(),pictures,imports=SimulatorFiles.List(exchange:true),
+                focusProfiles=pictures.Where(p=>p.EndsWith(".focus.json",StringComparison.OrdinalIgnoreCase)).ToArray()});
+        }
         if(action=="status")
         {
             var setup=SimulatorPackages.Read();
             return ToolResult.From(new{ready=setup.Active?.Ready==true,version=setup.Active?.Label,automatic=setup.Automatic,
-                running=SimulatorWindow.Running,activeVersion=SimulatorWindow.Current?.Version,fit=SplatJob.Available});
+                running=SimulatorWindow.Running,activeVersion=SimulatorWindow.Current?.Version,fit=SplatPackages.Ready("opt1-flash",true),defaultEngine="opt1-flash",fitters=SplatPackages.Status()});
         }
         if(action=="fit")
         {
             var path=SimulatorFiles.Project(Mcp.Str(args,"path"),image:true);
-            var options=new SplatOptions(Mcp.Num(args,"count")??128,Mcp.Num(args,"iterations")??400,Mcp.Num(args,"refine")??180,
-                Mcp.Num(args,"batch")??32,Mcp.Num(args,"seed")??73,Mcp.Num(args,"height")??900,Mcp.Dbl(args,"bleed")??5,Capture:Mcp.Flag(args,"png")==true,KeepText:Mcp.Flag(args,"keepText")==true);
-            var result=await Task.Run(()=>SplatJob.Run(path,options,true,null,stop),stop);
+            var options=FitOptions(args);
+            var project=Mcp.Flag(args,"createProject")??true;
+            var result=await Task.Run(()=>SplatJob.Run(path,options,project,null,stop),stop);
             string f=Path.Combine(result.Folder(),"simulator.png");
             if(!File.Exists(f))f=Path.Combine(result.Folder(),"render.png");
             return ToolResult.From(result,File.Exists(f)&&new FileInfo(f).Length<8_000_000?Convert.ToBase64String(File.ReadAllBytes(f)):null);

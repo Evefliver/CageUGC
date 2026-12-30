@@ -91,7 +91,7 @@ foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
 }
 
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.3.0.md')).Replace('](../','](')
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.4.0.md')).Replace('](../','](')
 [IO.File]::WriteAllText((Join-Path $stageDir 'README.md'),$guide,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $docs
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $docs
@@ -105,7 +105,7 @@ $archiveName = 't3-0.1.18-win32-x64.zip'
 $t3Hash = 'BEB0551CC980EA54C04901D3F4266510EFA307D27B03FD7F8048A7A41784D26E'
 $componentDir = Join-Path $stageDir 'Modules'
 New-Item -ItemType Directory -Path $componentDir -Force | Out-Null
-& (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'Graphics') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD)
+& (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'Graphics') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD) -OutputRoot $OutputRoot -Package $packageName
 $examples = Join-Path $stageDir 'Examples'
 New-Item -ItemType Directory -Path $examples -Force | Out-Null
 foreach ($tool in @('cage-client.cjs','cage_client.py','canvas-helper.cjs','canvas-stdio.json','canvas-rest.json','canvas-mcp-http.json')) {
@@ -150,8 +150,7 @@ if ($forbiddenFiles.Count -gt 0) { throw "Refusing to package local settings or 
 
 $required = @(
     'examples\canvas-helper.cjs','examples\cage-client.cjs','examples\cage_client.py','Documentation\API-1.2.0.md','Documentation\MCP-TOOLS.md',
-    'Runtime\Microsoft.AspNetCore.Server.Kestrel.Core.dll','Modules\Graphics\learn.exe','Modules\Graphics\mw_splat.exe',
-    'Modules\Graphics\source.zip','Modules\Graphics\third-party.zip','Modules\Graphics\MPL-2.0.txt','Modules\Graphics\component.json',
+    'Runtime\Microsoft.AspNetCore.Server.Kestrel.Core.dll','Modules\Graphics\catalog.json',
     'CageUGC.exe', 'CageUGC.Mcp.exe','Modules\Compute\CageUGC.Compute.dll','Modules\Vision\CageUGC.Ocr.exe', 'Modules\Speech\CageUGC.Voice.exe', 'Modules\Capture\CageUGC.Capture.dll', 'Resources\Workflows.json',
     'README.md', 'Documentation\CONTROL-1.2.0.md', 'Documentation\INPUT-1.1.0.md', 'Documentation\AUDIO-0.8.1.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', '使用声明.md',
     'Documentation\CODE-1.1.0.md', 'Modules\Studio\t3-0.1.18-win32-x64.zip', 'licenses\T3-Code-MIT.txt',

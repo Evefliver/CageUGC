@@ -5,7 +5,19 @@
 
 CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在分身里运行，在主桌面查看画面、接管键鼠或暂停 AI。工作台也提供《原神》千星奇域的编辑和试玩工具。
 
-[下载 Windows x64 版](https://github.com/Evefliver/CageUGC/releases/latest) · [使用说明](docs/DESKTOP-1.3.0.md) · [MCP 工具目录](docs/MCP-TOOLS.md) · [版本记录](https://github.com/Evefliver/CageUGC/releases)
+[下载 Windows x64 版](https://github.com/Evefliver/CageUGC/releases/latest) · [使用说明](docs/DESKTOP-1.4.0.md) · [MCP 工具目录](docs/MCP-TOOLS.md) · [版本记录](https://github.com/Evefliver/CageUGC/releases)
+
+## 1.4.0 图片拟合
+
+打开 **工作台 → 2D 模拟器 → 图元拼图**，选好工具再点「安装」。也可以下载本版的组件 ZIP，回到同一页面点「离线导入」。opt1-flash 与 opt1-plus 共用一个安装包，opt1-pro 单独安装。两种方式都校验组件，安装时不会上传图片。无需拟合时可以只安装 CageUGC。仅从现有图元 JSON 生成 Lua 无需安装拟合器。
+
+- **opt1-flash 是默认加速版，opt1-plus 是优化前原版。** 一次安装包含加速版和优化前原版，两套都提供独立编辑器与命令行程序。加速版保留图元数、迭代步数和精修参数，允许轻微数值差异。选「opt1-plus · 优化前原版」可切回原有计算路径。
+- **opt1-pro 重点拟合（实验性）** 单独安装。可按纹理自动分配，也可在「打开图元编辑器 → Focus areas」绘制矩形、套索或画笔选区，预览权重后用 Save JSON 保存。在 Cage 中选「手绘 / 混合配置」再点「选择配置」。配置要和图片的尺寸、位置一致。提高局部清晰度可能使背景变糊。
+- **拟合与导出** 支持 4 至 10,000 个图元。默认使用原图尺寸，可切回长边 1600 像素。保留文字分层、图元 JSON、Lua 导出、分批生成、模拟器工程与试玩核对。高级选项可调整学习率、重分布间隔、种子，使用模糊图或从图元 JSON 续算。独立工程需要安装模拟器。
+- **MCP** 在 `cage_simulator` 查询 `status` 和 `fitters`。拟合默认使用 `engine=opt1-flash`，传 `engine=opt1-plus` 切换原版。实验性 `engine=opt1-pro` 支持 `focus=auto`、配置文件和内联关注区域。已授权的 `cage_studio` 也能通过 step 使用这些参数。MCP 不会代你安装。
+- **版本号彩蛋** 相邻两次左键点击间隔不超过 0.5 秒时计入同一组，第五次点击触发。
+
+[发布说明与实测数据](docs/RELEASE-1.4.0.md) · [拟合参数示例](docs/MCP-TOOLS.md#fit-参数)
 
 ## 1.3.0 更新
 
@@ -24,11 +36,13 @@ CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在�
 
 ## 安装与更新
 
+**从 1.3.0 升级**　保存工作并断开分身与 MCP，在“设置 → 关于软件”选择完整更新或模块更新。更新后按需安装图元工具。
+
 **从 1.2.1 升级**　保存工作，注销分身，断开使用本安装目录的 MCP 客户端。打开“设置 → 关于软件”，检查更新并确认安装。程序会下载完整安装包，校验后自动重启，保留 `Data` 中的设置和工程。1.2.0 的入口相同。1.1.0 的入口在左栏“软件更新”。
 
 升级后首次打开主窗口时，CageUGC 会弹出本版公告。以后点标题栏的“公告”可重看。检查更新和使用说明都在“设置 → 关于软件”。
 
-首次安装时，请下载发布页的 `CageUGC-1.3.0-win-x64.zip`。把完整目录解压到你有写入权限的位置，运行 `CageUGC.exe`。安装包已包含 .NET 10 运行时。GitHub 自动生成的源码压缩包需要自行编译。
+首次安装时，请下载发布页的 `CageUGC-1.4.0-win-x64.zip`。把完整目录解压到你有写入权限的位置，运行 `CageUGC.exe`。安装包已包含 .NET 10 运行时。GitHub 自动生成的源码压缩包需要自行编译。
 
 ## 连接分身
 

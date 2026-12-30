@@ -839,15 +839,15 @@
   {
     "id": "splat",
     "title": "图元拟合、拼图、可编辑文字",
-    "summary": "用 mw_splat 根据图片生成图元、Lua 和独立模拟器工程，不覆盖原图。",
-    "requires": "将素材置于模拟器工程目录，图片支持 PNG、JPG、BMP，现有图元用 JSON。需要组件与 GPU，建议先试小批。",
+    "summary": "用 opt1-flash 或实验性 opt1-pro 拟合图片，导出图元、Lua 和独立工程。",
+    "requires": "将素材置于模拟器工程目录，图片支持 PNG、JPG、BMP，现有图元用 JSON。请用户在图元拼图页安装所需版本，AI 不代装。默认 engine=opt1-flash。切回优化前原版用 engine=opt1-plus。实验性 opt1-pro 支持 focus=auto、off、相对 Projects 的关注 JSON 路径或 focusMap 内联对象。原图坐标从左上角计。count 为 4 到 10000，originalSize 默认 true。可传 redistribute、lr、lrRefineTo、reuse、blur、blurMax。createProject=false 可仅导出，不支持拆字。",
     "steps": [
       {
         "name": "cage_simulator",
         "arguments": {
           "action": "status"
         },
-        "expect": "确认 ready 和 fit 可用。",
+        "expect": "核对 fitters 中所选版本 installed。创建工程另需 ready。",
         "effect": "observe"
       },
       {
@@ -862,6 +862,7 @@
         "name": "cage_simulator",
         "arguments": {
           "action": "fit",
+          "engine": "opt1-flash",
           "path": "$picture",
           "count": 128,
           "iterations": 400,

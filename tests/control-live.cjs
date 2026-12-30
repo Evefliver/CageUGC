@@ -281,7 +281,7 @@ async function run() {
   await interrupts(window,call);
 }
 async function interrupts(window,call) {
-  assert.equal(path.basename(path.dirname(exe)), "CageUGC-1.3.0-win-x64");
+  assert.equal(path.basename(path.dirname(exe)), "CageUGC-1.4.0-win-x64");
   const paused = path.join(data,"Guard","paused");
   const teamFile = path.join(data,"team.json");
   assert(!fs.existsSync(paused) && !fs.existsSync(teamFile));

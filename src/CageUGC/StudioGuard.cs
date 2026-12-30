@@ -123,7 +123,7 @@ internal sealed class StudioGuard
             if(!args.TryGetProperty("options",out var input)||input.ValueKind!=JsonValueKind.Object)
                 throw SetupCoach.Bad("step 需要 options 对象。");
             var command=SetupCoach.Need(input,"action");
-            if(command is "close" or "fit" or "focus" || !SimulatorTool.Actions.Contains(command))
+            if(command is "close" or "focus" || !SimulatorTool.Actions.Contains(command))
                 throw SetupCoach.Bad("请使用编辑操作，完成后调用 handoff 交还窗口。");
             if(!LocalApi.ValidArguments(Mcp.Schemas.Single(t=>t.Name==SimulatorTool.Name),input))
                 throw SetupCoach.Bad("options 应与 cage_simulator 的参数一致。");

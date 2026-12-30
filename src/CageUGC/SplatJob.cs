@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Windows.Media.Imaging;
@@ -8,7 +7,7 @@ using System.Windows.Media.Imaging;
 namespace CageUGC;
 
 internal sealed record SplatResult(string Id,int Count,int Frames,string? Project,long Template,double? FitPsnr,
-    long FitMs,long TotalMs,string? Warning,int? VerifiedCount,int TextLayers)
+    long FitMs,long TotalMs,string? Warning,int? VerifiedCount,int TextLayers,string Engine,string? EngineBuild)
 {
     internal string Folder()=>Path.Combine(SimulatorPackages.Jobs,Id);
 }
@@ -17,29 +16,15 @@ internal static class SplatJob
 {
     internal const string Commit="72d704c673d28f2f451893669b90ff1637915185";
     private static readonly SemaphoreSlim Gpu=new(1,1);
-    private static string EngineFolder=>Path.Combine(AppPaths.Modules,"Graphics");
-    internal static bool Available=>File.Exists(Path.Combine(EngineFolder,"learn.exe"));
     private static CageException Bad(string text)=>new("CG584",text);
-    internal static string Engine(string file)
-    {
-        if(file is not ("learn.exe" or "mw_splat.exe"))throw Bad("不支持的图元程序。");
-        string exe=Path.Combine(EngineFolder,file),meta=Path.Combine(EngineFolder,"component.json");
-        if(!File.Exists(exe)||!File.Exists(meta))throw Bad("当前安装缺少图元工具，请使用包含 mw_splat 的完整版。");
-        var component=JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(meta));
-        using var stream=File.OpenRead(exe);
-        if(Mcp.Str(component,"commit")!=Commit || Mcp.Str(component.GetProperty("sha256"),file)!=Convert.ToHexString(SHA256.HashData(stream)))
-            throw Bad("图元组件校验失败，请从完整安装包恢复组件。");
-        return exe;
-    }
-
-    internal static void ShowEditor()
+    internal static void ShowEditor(string id)
     {
         string dir=SimulatorPackages.Jobs;
         Directory.CreateDirectory(dir);
-        using var child=Process.Start(new ProcessStartInfo(Engine("mw_splat.exe")){UseShellExecute=false,WorkingDirectory=dir});
+        using var child=Process.Start(new ProcessStartInfo(SplatPackages.Engine(id,"mw_splat.exe")){UseShellExecute=false,WorkingDirectory=dir});
         if(child==null)throw Bad("图元编辑器未能启动。");
     }
-    private static string Prepare(string source,string folder)
+    private static string Prepare(string source,string folder,bool original)
     {
         var input=new FileInfo(source);
         if(!input.Exists||input.Length is <=0 or >48*1024*1024)throw Bad("请选择小于 48 MB 的图片。");
@@ -50,12 +35,18 @@ internal static class SplatJob
         if(Math.Min(frame.PixelWidth,frame.PixelHeight)<4 || (long)frame.PixelWidth*frame.PixelHeight>64000000 ||
            Math.Max(frame.PixelWidth,frame.PixelHeight)>Math.Min(frame.PixelWidth,frame.PixelHeight)*50)
             throw Bad("图片过大、过小或比例不适合拟合，建议先裁切目标区域。");
+        if(original&&input.Extension.Equals(".png",StringComparison.OrdinalIgnoreCase))
+        {
+            string png=Path.Combine(folder,"input.png");
+            File.Copy(source,png);
+            return png;
+        }
         file.Position=0;
         var decoded=new BitmapImage();
         decoded.BeginInit();
         decoded.StreamSource=file;
         decoded.CacheOption=BitmapCacheOption.OnLoad;
-        if(Math.Max(frame.PixelHeight,frame.PixelWidth)>1600)
+        if(!original&&Math.Max(frame.PixelHeight,frame.PixelWidth)>1600)
         {
             if(frame.PixelWidth>=frame.PixelHeight)decoded.DecodePixelWidth=1600;
             else decoded.DecodePixelHeight=1600;
@@ -68,6 +59,52 @@ internal static class SplatJob
         encoder.Save(copy);
         return path;
     }
+    internal static string[] Arguments(string input,string folder,SplatOptions o)
+    {
+        static string F(double n)=>n.ToString("R",CultureInfo.InvariantCulture);
+        var args=new List<string> {"-i",input,"-o",folder,"-n",F(o.Count),"-I",F(o.Iterations),
+            "-r",F(o.Redistribute),"--refine",F(o.Refine),"--lr",F(o.Lr),"--lr-refine-to",F(o.RefineTo),"--seed",F(o.Seed)};
+        if(o.Engine=="opt1-pro")
+        {
+            string focus=o.Focus;
+            if(o.FocusMap!=null||focus is not ("off" or "auto"))
+            {
+                var map=Path.Combine(folder,"focus.json");
+                if(o.FocusMap is {} inline)File.WriteAllBytes(map,JsonSerializer.SerializeToUtf8Bytes(inline));
+                else
+                {
+                    if(!focus.EndsWith(".json",StringComparison.OrdinalIgnoreCase)||new FileInfo(focus).Length>8*1024*1024)
+                        throw Bad("请选择不超过 8 MiB 的关注 JSON。");
+                    File.Copy(focus,map);
+                }
+                // Rust expects UTF-8 without BOM, including for PowerShell-created profiles.
+                var raw=File.ReadAllText(map);
+                File.WriteAllText(map,raw);
+                focus=map;
+            }
+            args.AddRange(["--focus",focus]);
+        }
+        if(o.Reuse!=null)
+        {
+            _=SplatPicture.Read(o.Reuse);
+            args.AddRange(["--reuse",o.Reuse]);
+        }
+        if(o.Blur!=null)
+        {
+            if(new FileInfo(o.Blur).Length>48*1024*1024)throw Bad("模糊图超过 48 MiB。");
+            using var stream=File.OpenRead(o.Blur);
+            using var orig=File.OpenRead(input);
+            static (int,int) Size(Stream s)
+            {
+                var b=BitmapDecoder.Create(s,BitmapCreateOptions.DelayCreation,BitmapCacheOption.None).Frames[0];
+                return (b.PixelWidth,b.PixelHeight);
+            }
+            if(Size(stream)!=Size(orig))throw Bad("模糊图必须与原图像素尺寸一致。");
+            args.AddRange(["--blur",o.Blur,"--blur-max",F(o.BlurMax)]);
+        }
+        return args.ToArray();
+    }
+
     internal static async Task<SplatResult> Run(string source,SplatOptions options,bool project,
         IProgress<string>? progress,CancellationToken stop,Func<string,SplatText[],Task<string[]>>? review=null)
     {
@@ -80,6 +117,8 @@ internal static class SplatJob
         double? score=null;
         long fit=0,template=0;
         int? checkedCount=null;
+        string engine="json";
+        string? build=null;
         SplatText[] labels=[];
         if(options.KeepText&&!project)throw Bad("可编辑文字需要生成模拟器工程。");
         if(Path.GetExtension(source).Equals(".json",StringComparison.OrdinalIgnoreCase))
@@ -93,18 +132,21 @@ internal static class SplatJob
             if(!await Gpu.WaitAsync(0,stop))throw Bad("已有图元任务运行中。");
             try
             {
-                string exe=Engine("learn.exe");
-                string file=Prepare(source,folder);
+                engine=options.Engine;
+                string exe=SplatPackages.Engine(engine,"learn.exe");
+                build=SplatPackages.Lookup(engine).Build.Replace("opt1-flash",engine);
+                string file=Prepare(source,folder,options.OriginalSize);
                 if(options.KeepText)
                 {
                     progress?.Report("识别纯色底上的文字…");
                     (file,labels)=await SplatText.Separate(file,stop,review);
                 }
                 progress?.Report($"拟合 {options.Count} 个图元 · {options.Iterations} 轮，精修 {options.Refine} 轮…");
-                string log=await StudioProcess.Execute(exe,folder,["--input",file,"--output",folder,"--splats",
-                    options.Count.ToString(),"--iters",options.Iterations.ToString(),"--refine",options.Refine.ToString(),
-                    "--seed",options.Seed.ToString()],stop,360);
-                fit=time.ElapsedMilliseconds;
+                var args=Arguments(file,folder,options);
+                var clock=Stopwatch.StartNew();
+                string log=await StudioProcess.Execute(exe,folder,args,stop,360);
+                fit=clock.ElapsedMilliseconds;
+                File.WriteAllText(Path.Combine(folder,"fit.log"),log);
                 var m=Regex.Matches(log,@"PSNR\s+([0-9]+(?:\.[0-9]+)?)\s*dB");
                 if(m.Count>0)score=double.Parse(m[^1].Groups[1].Value,CultureInfo.InvariantCulture);
                 if(!File.Exists(json)||!File.Exists(Path.Combine(folder,"render.png")))throw Bad("拟合工具没有生成结果。");
@@ -152,7 +194,7 @@ internal static class SplatJob
             string lua=picture.Lua(1,options).Replace("InstantiateClientUIControl(1,","InstantiateClientUIControl(IMAGE_TEMPLATE_ID,");
             File.WriteAllText(Path.Combine(folder,"Splat.lua"),"-- 导入前请填入图片模板索引\nlocal IMAGE_TEMPLATE_ID = 0\n"+lua);
         }
-        var result=new SplatResult(id,picture.Splats.Length,frames,archive,template,score,fit,time.ElapsedMilliseconds,warning,checkedCount,labels.Length);
+        var result=new SplatResult(id,picture.Splats.Length,frames,archive,template,score,fit,time.ElapsedMilliseconds,warning,checkedCount,labels.Length,engine,build);
         File.WriteAllBytes(Path.Combine(folder,"result.json"),JsonSerializer.SerializeToUtf8Bytes(new{options,result,revision=Commit},Store.Json));
         return result;
     }
