@@ -97,7 +97,7 @@ public partial class MainWindow : Window
         (settings, string? problem) = Store.Load();
         settingsStamp = SettingsStamp();
         Ui.ApplyTheme(AppearanceMode.Resolve(settings, worker));
-        VersionText.Text = string.Join(".",Program.Version.Split('.').Take(4));
+        VersionText.Text = Program.Version.Split('+')[0];
         if (!worker) UpdateIndicators.Children.Add(new UpdateMeter(AppUpdates,compact:true));
         UpdateIndicators.Children.Add(new UpdateMeter(StudioUpdates,compact:true));
         WorkerCaption.Visibility = worker ? Visibility.Visible : Visibility.Collapsed;

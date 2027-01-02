@@ -7,6 +7,10 @@ CageUGC 是 Windows x64 上的分身桌面工作台。你可以把应用放在�
 
 [下载 Windows x64 版](https://github.com/Evefliver/CageUGC/releases/latest) · [使用说明](docs/DESKTOP-1.4.0.md) · [MCP 工具目录](docs/MCP-TOOLS.md) · [版本记录](https://github.com/Evefliver/CageUGC/releases)
 
+## 1.5.0-beta.1 离线编辑器预下载
+
+从[预发布页](https://github.com/Evefliver/CageUGC/releases/tag/v1.5.0-beta.1)下载 Windows 版，解压到独立目录。打开“远控与录制 → 离线编辑器”，可选配下载 BetterUGC 639 完整加密包和必要资源。约 5.54 GB，**暂不开放解锁、安装或运行**。[操作说明](docs/DESKTOP-1.5.0.md)
+
 ## 1.4.1 远程桌面和录制
 
 打开主机的“远控与录制”。[使用说明](docs/DESKTOP-1.4.1.md)包含自建入口、磁盘保护、MCP 录制流程和测试范围。远控服务和 MCP 录制授权默认关闭。

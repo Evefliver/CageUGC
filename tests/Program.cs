@@ -215,6 +215,7 @@ SimulatorTests.Run(Check, Reject);
 FitChecks.Run(Check, Reject);
 await StudioFeatureTests.Run(Check, Reject);
 ReleaseUpdateTests.Run(Check);
+await UpdateChecks.EditorPreloadChecks(Check);
 ModernChecks.Run(Check);
 StudioBridgeChecks.Core(Check);
 await GameLaunchTests.Run(Check, Reject);

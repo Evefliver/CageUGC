@@ -75,7 +75,7 @@ internal sealed class MediaWindow:Window
         return b;
     }
     public MediaWindow(){
-        Title="CageUGC · 远控与录制   "+Program.Version.Split('.').Take(4).Aggregate((a,b)=>a+"."+b);
+        Title="CageUGC · 远控与录制   "+Program.Version.Split('+')[0];
         Width=820;Height=860;MaxHeight=SystemParameters.WorkArea.Height;MinWidth=525;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         SetResourceReference(BackgroundProperty,"Canvas");
         var body=new DockPanel{Margin=new(12)};body.SetResourceReference(BackgroundProperty,"Canvas");
@@ -103,9 +103,45 @@ internal sealed class MediaWindow:Window
             if(!video&&sound.SelectedIndex==0&&microphone.IsChecked!=true)sound.SelectedIndex=1;
             estimate.Text="";
         };
-        ConnectPage();SettingsPage();PerformancePage();
+        ConnectPage();SettingsPage();PerformancePage();EditorPage();
         Loaded+=(_,_)=>{Opened=true;timer.Start();Tick();};Closed+=(_,_)=>{timer.Stop();Opened=false;};
         timer.Tick+=(_,_)=>Tick();
+    }
+    void EditorPage(){
+        Page("离线编辑器");Head("BetterUGC 639 · 仅预下载");
+        Note("完整离线编辑器及必要资源，约 5.54 GB。当前仅保存加密分卷，暂不开放安装、解锁或运行。");
+        Note("下载前会核对剩余空间并预留 1 GB。关闭此窗口会暂停下载。继续时选择同一保存位置，可复用已校验的分卷。");
+        var location=Field(Path.Combine(Store.Root,"Preloads"));location.Width=340;location.IsReadOnly=true;
+        var progress=new ProgressBar{Minimum=0,Maximum=1,Height=9,Margin=new(5)};
+        var info=new TextBlock{Text="尚未开始",TextWrapping=TextWrapping.Wrap,Margin=new(5)};
+        CancellationTokenSource? pending=null;
+        var choose=Btn("更改位置",()=>{
+            var picker=new Microsoft.Win32.OpenFolderDialog();
+            if(picker.ShowDialog(this)==true)location.Text=picker.FolderName;
+            return Task.CompletedTask;
+        });
+        var cancel=Btn("暂停",()=>{pending?.Cancel();return Task.CompletedTask;});
+        cancel.IsEnabled=false;
+        var start=Btn("预下载 / 继续",async()=>{
+            using var cts=new CancellationTokenSource();
+            pending=cts;cancel.IsEnabled=true;choose.IsEnabled=false;
+            var folder=location.Text;
+            try{
+                var meter=new Progress<UpdateStep>(step=>{
+                    if(pending!=cts)return;
+                    progress.Value=(double)step.Done/Math.Max(1,step.Total??1);
+                    info.Text=$"{step.Stage}　{progress.Value:P1}　{step.Done/1e9:F2} / {step.Total/1e9:F2} GB";
+                });
+                await Task.Run(()=>EditorPreload.Fetch(folder,meter,cts.Token));
+                progress.Value=1;info.Text="全部分卷已通过 SHA-256 校验。编辑器暂未开放使用。";
+            }catch(OperationCanceledException)when(cts.IsCancellationRequested){info.Text="已暂停。已完成的分卷保留。";}
+            catch(Exception error){info.Text="未完成。"+error.Message;}
+            finally{pending=null;cancel.IsEnabled=false;choose.IsEnabled=true;}
+        });
+        Closed+=(_,_)=>pending?.Cancel();
+        Row("保存位置",location,choose);
+        Note("分卷保存在所选目录下的 BetterUGC-639 文件夹。");
+        panel.Children.Add(progress);panel.Children.Add(info);Row("",start,cancel);
     }
     void Tick(){
         status.Text=RemoteHost.Status+"　"+RemoteHost.Peer+"　"+Message;

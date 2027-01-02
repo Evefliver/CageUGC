@@ -1,0 +1,286 @@
+{
+  "revision": "47.1.20261231.639",
+  "bytes": 5541348394,
+  "parts": [
+    {
+      "name": "BetterUGC-639.age.001",
+      "bytes": 100663296,
+      "sha256": "7c74d93ce29022112ba7b2144d57e5335226e6de151b5d9b044db02c158ab0ed"
+    },
+    {
+      "name": "BetterUGC-639.age.002",
+      "bytes": 100663296,
+      "sha256": "75e486472db14ef449b5d22edab78185ea20789d3b62dec4a56647d353789d38"
+    },
+    {
+      "name": "BetterUGC-639.age.003",
+      "bytes": 100663296,
+      "sha256": "261e9e2ca1a23d9cbf64e3289a70da233db30bcff8a4f84cf4879cd139fd1c89"
+    },
+    {
+      "name": "BetterUGC-639.age.004",
+      "bytes": 100663296,
+      "sha256": "222caec7bbecdcdebdfbf7f7ee32c6933cd43aee2ffac4b8ff68c6dfb04cf351"
+    },
+    {
+      "name": "BetterUGC-639.age.005",
+      "bytes": 100663296,
+      "sha256": "6f6f845e902ce3b343c67c697a3497ed45c6bca20a08e41bfc7c4dccad204f12"
+    },
+    {
+      "name": "BetterUGC-639.age.006",
+      "bytes": 100663296,
+      "sha256": "16e54395f36ecff2b0374c21089c37e02a09a82b85dfd4833bb84e77a8ab912e"
+    },
+    {
+      "name": "BetterUGC-639.age.007",
+      "bytes": 100663296,
+      "sha256": "0cb75920503d20032e3d9e37521f224e898ee0d8ef156189eb3300f9117ed450"
+    },
+    {
+      "name": "BetterUGC-639.age.008",
+      "bytes": 100663296,
+      "sha256": "fcf6f4bd161430d8b8af8a82682ce77b930728008c83c63afbe50d317421d14e"
+    },
+    {
+      "name": "BetterUGC-639.age.009",
+      "bytes": 100663296,
+      "sha256": "6c554dd3c4712ffc4ea3b5f62e8a15abee28ffa4c603a67093ce894891d4ac57"
+    },
+    {
+      "name": "BetterUGC-639.age.010",
+      "bytes": 100663296,
+      "sha256": "a01ba18aa8714957a736e1adf0057fe71c2b808b0e209e3f05c4c3737e8580b4"
+    },
+    {
+      "name": "BetterUGC-639.age.011",
+      "bytes": 100663296,
+      "sha256": "e5c95f66537bcedf4fc7e890c43e85da3d65de81c802b7edd408ee9b26331288"
+    },
+    {
+      "name": "BetterUGC-639.age.012",
+      "bytes": 100663296,
+      "sha256": "a2b6a42b81c82712865e94934627a85aa9e38ccf60b641859051b752f0c55d81"
+    },
+    {
+      "name": "BetterUGC-639.age.013",
+      "bytes": 100663296,
+      "sha256": "a5f81f0f4ecabe5f07122e68bd34d32cb4b617add6cacac3a29519b7c5c04c2a"
+    },
+    {
+      "name": "BetterUGC-639.age.014",
+      "bytes": 100663296,
+      "sha256": "9de9bb76ba0c55f01d768f9b3d65ad020a9abf5d5abf1173d371f03bfa5ed309"
+    },
+    {
+      "name": "BetterUGC-639.age.015",
+      "bytes": 100663296,
+      "sha256": "6667d821d8a2e928805f5299da86b9f05035fd897f945ef5520ea75514dc4c7b"
+    },
+    {
+      "name": "BetterUGC-639.age.016",
+      "bytes": 100663296,
+      "sha256": "4b9defa24c7715a33ff04e1256888a656d6044dcd3277c19916e41e7e9cc0d27"
+    },
+    {
+      "name": "BetterUGC-639.age.017",
+      "bytes": 100663296,
+      "sha256": "6a69bf099baff2b4549c3b1adc5a504e2b69d44a92efc3c378607ca1da32752c"
+    },
+    {
+      "name": "BetterUGC-639.age.018",
+      "bytes": 100663296,
+      "sha256": "d4f85cd5acff74ddb70232df80225fe9de29c18afa7c58f47e80bc8d1ff8a4a8"
+    },
+    {
+      "name": "BetterUGC-639.age.019",
+      "bytes": 100663296,
+      "sha256": "249e306d2e57e790eb25341f398a9fedf2c8e283f79ccdb9a66ac4e3c8737313"
+    },
+    {
+      "name": "BetterUGC-639.age.020",
+      "bytes": 100663296,
+      "sha256": "8eba0497b0c3b00ad27f943bd915e7fc94efc01a9e61d3327b7dbe61765a954f"
+    },
+    {
+      "name": "BetterUGC-639.age.021",
+      "bytes": 100663296,
+      "sha256": "f32583b80c55d1166a06d9eaec89537a58d31828f84838fb781a50c88e41cf60"
+    },
+    {
+      "name": "BetterUGC-639.age.022",
+      "bytes": 100663296,
+      "sha256": "f92dd4c0acdd7afe19423ba5dca71ef3413f01ea5cb304e031fbf2e59577a21c"
+    },
+    {
+      "name": "BetterUGC-639.age.023",
+      "bytes": 100663296,
+      "sha256": "e735b81719080814f866bc8b0800aebdfbc30180c3e2c082d8534b42b3135aa7"
+    },
+    {
+      "name": "BetterUGC-639.age.024",
+      "bytes": 100663296,
+      "sha256": "76fe499f681f98470b63812da0f8fe2635fe10965acf2d3451bbbf46bdd73599"
+    },
+    {
+      "name": "BetterUGC-639.age.025",
+      "bytes": 100663296,
+      "sha256": "23ab767ad52e1669c7ca41bbbf1bbac52c15732af1f3490b26f0feeba921cd34"
+    },
+    {
+      "name": "BetterUGC-639.age.026",
+      "bytes": 100663296,
+      "sha256": "980ec3f39b8c00b600fcf01222cc4e28d8b95b93fda53d66d630267bf21c24eb"
+    },
+    {
+      "name": "BetterUGC-639.age.027",
+      "bytes": 100663296,
+      "sha256": "b88bb7a28f01709fcff3c1c1adc9444a8a08f0239539f8395de36a88aeb39e80"
+    },
+    {
+      "name": "BetterUGC-639.age.028",
+      "bytes": 100663296,
+      "sha256": "ae8336e5df2b62c1d38d43ad134ae02486bf63798179385925b589f3f3c99693"
+    },
+    {
+      "name": "BetterUGC-639.age.029",
+      "bytes": 100663296,
+      "sha256": "4e9b04d86afbba05e1c515de56b0e0b1bcb4b83aec28c6c71568eff72d6e277c"
+    },
+    {
+      "name": "BetterUGC-639.age.030",
+      "bytes": 100663296,
+      "sha256": "226e6e3d7abdcad6a08b07a1b90ae6ba094d2f6409ddc47b96ddc21c2aa2f6e4"
+    },
+    {
+      "name": "BetterUGC-639.age.031",
+      "bytes": 100663296,
+      "sha256": "4c104cc6200e3257c50577d63e5c1d67e5643a038d6270c95cd0f0a3c54117a2"
+    },
+    {
+      "name": "BetterUGC-639.age.032",
+      "bytes": 100663296,
+      "sha256": "7602e15345200271fe3097968c6e1379c998fa30d637edbd2a4682851b768d65"
+    },
+    {
+      "name": "BetterUGC-639.age.033",
+      "bytes": 100663296,
+      "sha256": "a03f644e67e88eb80141854c2dbde285cad6ece3b0f64b4571205170a838b9f1"
+    },
+    {
+      "name": "BetterUGC-639.age.034",
+      "bytes": 100663296,
+      "sha256": "4b68ba4395fa420cc687d91c25358d3927c55836a5f1acf1508e05552484d60d"
+    },
+    {
+      "name": "BetterUGC-639.age.035",
+      "bytes": 100663296,
+      "sha256": "41ef9bc382f3e5f6b79dda1296dea20b74b2239cdf47bdc503c0f6a5754fcc95"
+    },
+    {
+      "name": "BetterUGC-639.age.036",
+      "bytes": 100663296,
+      "sha256": "1b0a6f0440e4236d81960e33208e42989a439daf4e1616fabbf7e0af9cc53e78"
+    },
+    {
+      "name": "BetterUGC-639.age.037",
+      "bytes": 100663296,
+      "sha256": "d2906ff04bd74e49e49f41c3369a8635bb51b20c34088724f2c51a3e52f4291e"
+    },
+    {
+      "name": "BetterUGC-639.age.038",
+      "bytes": 100663296,
+      "sha256": "3d4571156bd1e69523c587286d5ed98f7f66c61c0d47c157935055ac701c943d"
+    },
+    {
+      "name": "BetterUGC-639.age.039",
+      "bytes": 100663296,
+      "sha256": "23e04107d2affeb9727ae773d619ae7b1c1bf1c813dfa655c65999e4d7d02fdd"
+    },
+    {
+      "name": "BetterUGC-639.age.040",
+      "bytes": 100663296,
+      "sha256": "3197704698ab08382f8ce687485a16b8ecca72136bc57ee942a09cbcaa4db8d8"
+    },
+    {
+      "name": "BetterUGC-639.age.041",
+      "bytes": 100663296,
+      "sha256": "0bc153f3e0a3906ca1434d04bd00c191d613443949126b447944daff176c7eee"
+    },
+    {
+      "name": "BetterUGC-639.age.042",
+      "bytes": 100663296,
+      "sha256": "4f0bf4fb448194c59d9842eafa101ba28d78bba90e3ab07cb780a0f7742411a2"
+    },
+    {
+      "name": "BetterUGC-639.age.043",
+      "bytes": 100663296,
+      "sha256": "691cb2f9c844f0e3e9ba45c1bd8e8d55c52fa4c0f957fc0af1017b0a25204b39"
+    },
+    {
+      "name": "BetterUGC-639.age.044",
+      "bytes": 100663296,
+      "sha256": "beeadc34020caa77ce1fae00e42055c52fb8b138b7aae6f785dddd68329676f3"
+    },
+    {
+      "name": "BetterUGC-639.age.045",
+      "bytes": 100663296,
+      "sha256": "84c9c9d6c5e5162cbaad8867d82777a21e210f91de4c86e770b4a4352940c280"
+    },
+    {
+      "name": "BetterUGC-639.age.046",
+      "bytes": 100663296,
+      "sha256": "bbb7eeb2bdd46ed68d9d85e8fded57bb271cff8c4602092f4efe843ecad6fb04"
+    },
+    {
+      "name": "BetterUGC-639.age.047",
+      "bytes": 100663296,
+      "sha256": "814b13f45b5c4936b4323300f1309e2574b6cdd8bc0d3e0d13c273d94c4c09c0"
+    },
+    {
+      "name": "BetterUGC-639.age.048",
+      "bytes": 100663296,
+      "sha256": "569fa301ac425e48071fcb16c6b0bb327a07dc88f56bc460c22345c173dbb1ee"
+    },
+    {
+      "name": "BetterUGC-639.age.049",
+      "bytes": 100663296,
+      "sha256": "c0055deedf1848e76dc321cfbf90590abba48a10e931c61940e83989b24de920"
+    },
+    {
+      "name": "BetterUGC-639.age.050",
+      "bytes": 100663296,
+      "sha256": "e5397b8aa2fa965819aab90cdecc4ac162c280def9d2d5bb3b6eacc83add202c"
+    },
+    {
+      "name": "BetterUGC-639.age.051",
+      "bytes": 100663296,
+      "sha256": "526dfaaca3a243dde3d292e1ec4a33c92ae04242beeec73934ab3d0f12b46cc8"
+    },
+    {
+      "name": "BetterUGC-639.age.052",
+      "bytes": 100663296,
+      "sha256": "aebec0a8931e34ca19419cd9007b3c3c68537c41dfc6d51ace4a204a1424d900"
+    },
+    {
+      "name": "BetterUGC-639.age.053",
+      "bytes": 100663296,
+      "sha256": "48980e1da07ba1cdb677ead2f38a3f86377fee8641b04203b403c1435c71c104"
+    },
+    {
+      "name": "BetterUGC-639.age.054",
+      "bytes": 100663296,
+      "sha256": "8c30d650826205a954cd24ae406f6d85506fb7a5252448967e6d33aa3f9a8566"
+    },
+    {
+      "name": "BetterUGC-639.age.055",
+      "bytes": 100663296,
+      "sha256": "9b7f85178cc06e9349b7ffd3ece7061ac92f1358001133f3d0ada2436c5f3018"
+    },
+    {
+      "name": "BetterUGC-639.age.056",
+      "bytes": 4867114,
+      "sha256": "292a2ecb56d18823ed21664bdb8394c2986a79fb518ed43340d787be56c71381"
+    }
+  ]
+}

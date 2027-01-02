@@ -18,6 +18,38 @@ internal static class UpdateChecks
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken token)=>Task.FromResult(response(request));
     }
     private static readonly List<string> checks=[];
+    internal static async Task EditorPreloadChecks(Action<bool,string> check)
+    {
+        var real=EditorPreload.Load();
+        EditorPreload.Validate(real);
+        check(real.Parts.Length==56 && real.Bytes==5541348394,"preload embedded parts and total");
+        bool blocked=false;
+        try{EditorPreload.Validate(real with{Parts=[real.Parts[0] with{Name="../outside"}]});}
+        catch(InvalidDataException){blocked=true;}
+        check(blocked,"preload refuses unexpected paths");
+        string root=Path.Combine(Store.Root,"preload-test",Guid.NewGuid().ToString("N"));
+        byte[] data=[3,5,8,13];
+        var part=new EditorPreload.Part("BetterUGC-639.age.001",data.Length,Convert.ToHexString(SHA256.HashData(data)));
+        var index=new EditorPreload.Catalog(real.Revision,8,[part,part with{Name="BetterUGC-639.age.002"}]);
+        int hits=0;
+        using var http=new HttpClient(new Net(request=>{
+            hits++;
+            return new(HttpStatusCode.OK){Content=new ByteArrayContent(hits==2?[3,5,8,14]:data)};
+        }));
+        Task Run(long free=long.MaxValue,CancellationToken token=default)=>
+            EditorPreload.Download(index,root,http,_=>free,null,token);
+        try{await Run(1_000_000_007);throw new Exception("insufficient reserve");}
+        catch(IOException){check(hits==0,"preload budget before transfer");}
+        try{await Run();throw new Exception("accepted corrupt data");}
+        catch(InvalidDataException){check(hits==2,"preload digest rejects corrupt part");}
+        try{await Run(token:new CancellationToken(true));throw new Exception("ignored cancel");}
+        catch(OperationCanceledException){check(hits==2,"preload respects cancellation");}
+        await Run(1_000_000_004);
+        check(hits==3,"preload retains completed parts");
+        await Run(0);
+        var all=Directory.GetFiles(Path.Combine(root,"BetterUGC-639"));
+        check(hits==3 && all.Length==3 && all.Count(f=>f.Contains(".age."))==2,"preload cache hit, no unpacking");
+    }
     private static void Check(bool ok,string title)
     {
         if(!ok)throw new Exception(title);
