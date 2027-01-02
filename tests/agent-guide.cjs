@@ -141,7 +141,7 @@ async function audit(exe,profile,expected) {
 }
 (async()=>{
   const result=[];
-  for(const [profile,count] of [["core",27],["qx",49],["full",83]])
+  for(const [profile,count] of [["core",28],["qx",50],["full",84]])
     result.push(await audit(process.argv[2],profile,count));
   console.log(JSON.stringify(result,null,2));
 })().catch(e=>{console.error(e);process.exitCode=1});

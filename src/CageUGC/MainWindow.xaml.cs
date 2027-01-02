@@ -211,8 +211,10 @@ public partial class MainWindow : Window
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        MediaCenter.Attach(this,worker,close.Token);
         if (worker)
         {
+            MediaLaunch.Visibility=Visibility.Collapsed;
             DesktopViewButton.Content = "应用与项目";
             AutomationProperties.SetName(DesktopViewButton, "应用与项目");
             HomeNavButton.ToolTip = "应用与项目、2D 模拟器、文件传输";
@@ -277,6 +279,12 @@ public partial class MainWindow : Window
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         base.OnClosing(e);
+        if(!e.Cancel && !closing && MediaCenter.Busy) {
+            e.Cancel=true;
+            Notice("请先打开「远控与录制」，停止录制并等待保存后再退出。");
+            OpenMedia(this,new RoutedEventArgs());
+            return;
+        }
         if (e.Cancel || closing) return;
         if (loggingOff || endingIntegrations) { e.Cancel = true; return; }
         if (!closeConfirmed && (SimulatorWindow.Running || simulatorPage?.Busy==true) &&
@@ -507,6 +515,7 @@ public partial class MainWindow : Window
         if (rdp is not null) return;
         try
         {
+            GameGuard.BeforeConnect();
             if (!Sessions.Enabled())
                 throw new CageException("CG105", "此 Windows 尚未启用本机 RDP 子会话。可在已启用的分身或独立远程 Windows 会话里打开工作台。");
             int? existing = Sessions.Child();
@@ -536,6 +545,7 @@ public partial class MainWindow : Window
                 LayoutPreview();
             });
             rdp = fresh;
+            MediaCenter.ViewerConnected = true;
             host = new WindowsFormsHost { Child = fresh, HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(Color.FromRgb(24, 37, 53)) };
             LayoutPreview();
@@ -551,9 +561,11 @@ public partial class MainWindow : Window
             sampled = 0;
             if (Sessions.Child() != existing || (existing.HasValue && !Sessions.IsDisconnected(existing.Value)))
                 throw new CageException("CG102", "其他软件刚刚连接子会话。");
-            if (!settings.Audio && settings.AudioMonitor)
+            bool background = quietStartup && WindowState == WindowState.Minimized;
+            var options = MediaCenter.Config;
+            if (!settings.Audio && GameGuard.SilentAudio(background, options.ProtectGames, settings.AudioMonitor, options.AudioOutput))
                 quietViewer = new Wasapi.QuietViewer();
-            fresh.Connect(width, width * 9 / 16, settings.Audio || quietViewer != null);
+            fresh.Connect(width, width * 9 / 16, settings.Audio || quietViewer != null, background && options.ProtectGames);
             LayoutPreview();
             Notice("正在连接分身画面。");
         }
@@ -575,7 +587,7 @@ public partial class MainWindow : Window
     {
         if (host is null || rdp is null) return;
         var dpi = VisualTreeHelper.GetDpi(PreviewDock);
-        var size = PreviewLayout.Fit((int)Math.Floor(PreviewDock.ActualWidth * dpi.DpiScaleX),
+        (int Width,int Height) size = actualPixels ? (remoteWidth,remoteHeight) : PreviewLayout.Fit((int)Math.Floor(PreviewDock.ActualWidth * dpi.DpiScaleX),
             (int)Math.Floor(PreviewDock.ActualHeight * dpi.DpiScaleY), remoteWidth, remoteHeight, rdp.UpscaleAvailable);
         if (size.Width == 0 || size.Height == 0) return;
         double width = size.Width / dpi.DpiScaleX, height = size.Height / dpi.DpiScaleY;
@@ -588,6 +600,7 @@ public partial class MainWindow : Window
     {
         try
         {
+            GameGuard.BeforeConnect();
             if (Sessions.Child() != session || session == Sessions.Console)
                 throw new CageException("CG103", "指定会话已变化，迁移已取消。");
             if (Sessions.IsActive(session))
@@ -629,6 +642,7 @@ public partial class MainWindow : Window
     {
         var client = rdp;
         rdp = null;
+        MediaCenter.ViewerConnected = false;
         layoutSettle.Stop();
         var attached = host;
         host = null;
@@ -673,6 +687,7 @@ public partial class MainWindow : Window
         {
             SyncAppearance();
             RefreshPauseButton();
+            if(!worker) MediaLaunch.Content=MediaCenter.Busy?"● 正在录制":RemoteHost.Peer.Length>0?"● 远程在线":RemoteHost.Enabled?"远控已开启":"远控与录制";
             if (!worker && previewAutomationDepth > 0 && DateTime.UtcNow - previewAutomationAt > TimeSpan.FromSeconds(130))
             {
                 Store.Log("warning", "CG331", "AI 操作已超过执行时限，已恢复预览窗口。");
@@ -702,10 +717,11 @@ public partial class MainWindow : Window
                 if (!closing && (worker || viewing == id))
                 {
                     sample = next;
+                    MediaCenter.High=next.Pressure;
                     CpuMetric.Text = next.Cpu is double ratio ? $"{ratio:F1}%" : "采样中";
                     RamMetric.Text = next.RamMb >= 1024 ? $"{next.RamMb / 1024d:F1} GB" : $"{next.RamMb} MB";
-                    LoadMetric.Text = next.Pressure ? "已降频" : "正常";
-                    LoadMetric.SetResourceReference(TextBlock.ForegroundProperty, next.Pressure ? "Warning" : "Ink");
+                    LoadMetric.Text = GameGuard.Active ? "主桌面保护" : MediaCenter.High ? "已降频" : "正常";
+                    LoadMetric.SetResourceReference(TextBlock.ForegroundProperty, GameGuard.Active || MediaCenter.High ? "Warning" : "Ink");
                     LoadMetric.ToolTip = $"{next.Processes} 个进程  ·  系统内存 {next.MemoryLoad?.ToString("F0") ?? "–"}%";
                 }
             }
@@ -766,6 +782,9 @@ public partial class MainWindow : Window
         bool enabled = ControlMode.IsChecked == true;
         if (enabled && manualGuard is null)
         {
+            await RemoteHost.Kick();
+            try{await MediaCenter.Send(session,"cancelReturn","");}catch{}
+            if(rdp==null||viewing!=session||ControlMode.IsChecked!=true)return;
             try { manualGuard = DesktopProtection.Acquire(session, automated: false); }
             catch (CageException error) when (error.Code == "CG311")
             {
@@ -820,6 +839,9 @@ public partial class MainWindow : Window
     {
         try
         {
+            RemotePeer.CancelReturn();
+            _=RemoteHost.Kick();
+            if(!worker&&viewing is int id) _=MediaCenter.Send(id,"cancelReturn","");
             bool pause = !DesktopProtection.Paused;
             DesktopProtection.SetPaused(pause);
             RefreshPauseButton();
@@ -1315,6 +1337,7 @@ public partial class MainWindow : Window
         return Dispatcher.InvokeAsync(() =>
         {
             string? action = Mcp.Str(Mcp.Arguments(request), "action");
+            if (GameGuard.IsStart(action)) GameGuard.BeforeConnect();
             switch (action)
             {
                 case "status": break;
@@ -1327,6 +1350,7 @@ public partial class MainWindow : Window
             }
             return ToolResult.From(new { session = viewing, connecting = rdp is not null && !viewing.HasValue,
                 control = ControlMode.IsChecked == true, busy = launching, notice = Status.Text,
+                gameProtection = new { active = GameGuard.Active, state = GameGuard.State.ToString(), detail = GameGuard.Describe(GameGuard.State) },
                 viewerPid = Environment.ProcessId, viewerElevated=Privileges.Elevated, minimized = WindowState == WindowState.Minimized,
                 focusedPreview, topmost = Topmost, autoMinimize = settings.AutoMinimizeOnOperation && !focusedPreview,
                 audioGuard = quietViewer?.Muted, audioRoute = quietViewer!=null ? "monitor" : rdp==null ? "disconnected" : settings.Audio ? "playback" : "off" });
@@ -1356,6 +1380,7 @@ public partial class MainWindow : Window
         if (last is { } existing && Mcp.Flag(existing, "desktopReady") == true)
             return ToolResult.From(new { ok = true, ready = true, reused = true, state = existing });
         stop.ThrowIfCancellationRequested();
+        GameGuard.BeforeConnect();
         if (last is null && Sessions.Child() is int active && Sessions.IsActive(active) && !launching) _ = EnsureWorkspace(active);
         else if (last is null && rdp is null && !launching)
         {
@@ -1374,6 +1399,7 @@ public partial class MainWindow : Window
                 Sessions.Child() is int retrySession && Sessions.IsActive(retrySession))
             {
                 retried = true;
+                GameGuard.BeforeConnect();
                 _ = EnsureWorkspace(retrySession);
             }
             await Task.Delay(350, stop);

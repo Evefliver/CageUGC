@@ -76,6 +76,10 @@ internal static class Sessions
     internal static void RequireInteractive()
     {
         RequireWorkSession();
+        RequireOrdinaryDesktop();
+    }
+    internal static void RequireOrdinaryDesktop()
+    {
         if (!IsActive(Current)) throw new CageException("CG103", "分身画面未连接。请连接后再操作。");
         IntPtr desktop = OpenInputDesktop(0, false, 0x0001);
         if (desktop == IntPtr.Zero)
@@ -92,6 +96,7 @@ internal static class Sessions
 
     internal static void StartWorkspace(int session, bool quietStartup = false)
     {
+        GameGuard.BeforeConnect();
         if (Child() != session || !IsWorkSession(session) || !IsActive(session))
             throw new CageException("CG103", "分身会话已变更。请重新检查连接。");
         bool shellReady = HasProcess("explorer", session);
@@ -130,6 +135,7 @@ internal static class Sessions
         {
             if (Child() != session || !IsWorkSession(session) || !IsActive(session))
                 throw new CageException("CG103", "分身会话已变更，已取消打开工作台。");
+            GameGuard.BeforeConnect(); // Explorer startup above can have taken several seconds.
             if (registered.RunEx(null, 4, session, null) is null) // TASK_RUN_USE_SESSION_ID
                 throw new CageException("CG106", "Windows 没有接受工作台启动请求。");
             // RunEx queues the action. Deleting the registration immediately can cancel a pending login launch.

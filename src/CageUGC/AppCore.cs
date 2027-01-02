@@ -61,6 +61,15 @@ internal static class Program
                 if (worker && !quiet) SessionPipe.SignalExisting();
                 return 0;
             }
+            if (!worker)
+            {
+                var options = MediaCenter.ReadSettings();
+                var game = GameGuard.Probe(options);
+                // A minimized HWND can already attract a graphics overlay. Refuse before WPF starts.
+                if (minimized) GameGuard.RequireClear(game);
+                if (options.ProtectGames && (minimized || GameGuard.Protected(game)))
+                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+            }
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Ui.Install(app);
             Ui.ApplyTheme(AppearanceMode.Resolve(Store.Load().Settings, worker));

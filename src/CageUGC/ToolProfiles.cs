@@ -13,6 +13,7 @@ internal static class ToolProfiles
 
     internal static bool Allows(string profile,string name)
     {
+        if(name==MediaCenter.Tool)return true;
         if(name==SetupCoach.Mas)return profile=="full";
         if(name is SetupCoach.Studio or SetupCoach.Editor or SetupCoach.Lens)return profile!="core";
         if(profile=="full"||SetupCoach.Handles(name)||name=="cage_shared")return true;

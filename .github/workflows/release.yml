@@ -25,6 +25,10 @@ permissions:
   contents: write
   statuses: write
 
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Build, test and publish GitHub Release
@@ -37,9 +41,11 @@ jobs:
       - name: Resolve release tag
         id: resolve-tag
         shell: pwsh
+        env:
+          REQUESTED_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          $tag = if ('${{ github.event_name }}' -eq 'workflow_dispatch') { '${{ inputs.tag }}' } else { '${{ github.ref_name }}' }
-          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag '$tag' must match vX.Y.Z" }
+          $tag = $env:REQUESTED_TAG
+          if ($tag -cnotmatch '^v\d+\.\d+\.\d+(-beta\.[1-9]\d*)?$') { throw 'Expected vX.Y.Z or vX.Y.Z-beta.N' }
           "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
@@ -48,7 +54,15 @@ jobs:
         with:
           ref: ${{ steps.resolve-tag.outputs.tag }}
           fetch-depth: 1
-          persist-credentials: true
+          persist-credentials: false
+
+      - name: Check version and prepare pinned FFmpeg
+        shell: pwsh
+        run: |
+          [xml]$project=Get-Content src/CageUGC/CageUGC.csproj -Raw
+          $v=($project.Project.PropertyGroup | Where-Object Version | Select-Object -First 1).Version
+          if ("v$v" -cne $env:RELEASE_TAG) {throw 'Project version must match release tag.'}
+          & ./tools/Install-MediaBuild.ps1
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -197,7 +211,15 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'Wrapped step completed successfully.'
 
-      - name: Create or update GitHub Release and upload assets
+      - name: Build and verify signed Android client
+        shell: pwsh
+        env:
+          CAGE_ANDROID_KEYSTORE: ${{ secrets.CAGE_ANDROID_KEYSTORE }}
+          CAGE_APK_PASS: ${{ secrets.CAGE_APK_PASS }}
+        run: |
+          & ./tools/Build-AndroidRelease.ps1 -Tag $env:RELEASE_TAG
+
+      - name: Verify draft and publish on the matching channel
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -211,7 +233,8 @@ jobs:
             $zip = Join-Path $env:GITHUB_WORKSPACE ("artifacts\release\CageUGC-" + $version + "-win-x64.zip")
             $shaFile = "$zip.sha256"
             if (-not (Test-Path -LiteralPath $zip)) { throw "Built zip missing: $zip" }
-            $assets = @($zip, $shaFile)
+            $apk=Join-Path $env:GITHUB_WORKSPACE "artifacts\release\CageUGC-$version-android.apk"
+            $assets = @($zip, $shaFile, $apk, "$apk.sha256")
             foreach ($engine in @('opt1-flash-opt1-plus','opt1-pro')) {
               $component = $zip.Substring(0,$zip.Length-4) + ".$engine.zip"
               if (!(Test-Path -LiteralPath $component)) { throw "Missing fitter $engine" }
@@ -229,21 +252,7 @@ jobs:
             & pwsh -NoProfile -ExecutionPolicy Bypass -File (Join-Path $env:GITHUB_WORKSPACE 'tools\New-ReleaseNotes.ps1') -Sha256 $sha -RegCount $env:REG_COUNT -OcrNote $env:REG_OCR_NOTE -McpCount $env:MCP_COUNT -PackageVersion $version -ExtraNotes $env:EXTRA_NOTES -OutputPath $notesFile
             if ($LASTEXITCODE -ne 0) { throw 'New-ReleaseNotes.ps1 failed' }
 
-            $ErrorActionPreference = 'Continue'
-            $PSNativeCommandUseErrorActionPreference = $false
-            & gh release view $tag --repo "${{ github.repository }}" *> $null
-            $exists = ($LASTEXITCODE -eq 0)
-            $ErrorActionPreference = 'Stop'
-
-            if ($exists) {
-              & gh release upload $tag @assets --repo "${{ github.repository }}" --clobber
-              if ($LASTEXITCODE -ne 0) { throw 'gh release upload failed' }
-              & gh release edit $tag --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --draft=false --prerelease=false --latest
-              if ($LASTEXITCODE -ne 0) { throw 'gh release edit failed' }
-            } else {
-              & gh release create $tag @assets --repo "${{ github.repository }}" --title "CageUGC $tag" --notes-file $notesFile --latest --verify-tag
-              if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
-            }
+            & (Join-Path $env:GITHUB_WORKSPACE 'tools\Publish-CageRelease.ps1') -Tag $tag -Repository $env:GITHUB_REPOSITORY -Notes $notesFile -Assets $assets
           '@
           $tmpScript = Join-Path $env:RUNNER_TEMP ('cage-step-gh-release.ps1')
           [IO.File]::WriteAllText($tmpScript, $wrapperBody, [Text.UTF8Encoding]::new($false))

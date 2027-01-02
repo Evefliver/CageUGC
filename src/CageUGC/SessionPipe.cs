@@ -105,7 +105,7 @@ internal sealed partial class SessionPipe(Func<JsonElement, CancellationToken, T
                         request.Actor is null || request.Call.ValueKind != JsonValueKind.Object)
                         throw new CageException("CG810", "协作协议版本、请求编号或请求体无效。");
                     int callerPid = 0;
-                    if ((Mcp.Str(request.Call, "name") is SetupCoach.Studio or "cage_audio_start" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool ||
+                    if ((Mcp.Str(request.Call, "name") is SetupCoach.Studio or "internal_media" or MediaCenter.Tool or "cage_audio_start" or LiveDrive.ChangeTool or LiveFeed.ReadTool or LiveFeed.StopTool ||
                         Mcp.Str(Mcp.Arguments(request.Call), "feedId") != null ||
                         Mcp.Str(Mcp.Arguments(request.Call), "liveId") != null) &&
                         (!GetNamedPipeClientProcessId(pipe.SafePipeHandle,out callerPid) || callerPid<=0))
@@ -178,6 +178,20 @@ internal sealed partial class SessionPipe(Func<JsonElement, CancellationToken, T
             return await SetupEndpoint.Dispatch(request.Actor,request.Call,setup,token).ConfigureAwait(false);
         }
         TeamOptions options = TeamOptions.Load();
+        if(!viewer && name=="internal_media" && request.Actor.Role=="operator")
+        {
+            options.Authenticate(request.Actor);
+            using var host=System.Diagnostics.Process.GetProcessById(callerPid);
+            if(host.SessionId!=Sessions.Console || !string.Equals(host.MainModule?.FileName,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase))
+                throw new CageException("CG803","只接受同安装的主工作台请求。");
+            return ToolResult.From(await MediaCenter.Local(args));
+        }
+        if(viewer && name==MediaCenter.Tool)
+        {
+            options.Authenticate(request.Actor);
+            if(request.Actor.Role=="operator")throw new CageException("CG803","无权发起 MCP 录制。");
+            return await MediaCenter.McpCall(request.Actor,args,callerPid);
+        }
         if (request.Actor.Role == "operator" && name is not ("cage_shared" or "cage_status" or "cage_team" or
                 "cage_window_layout" or "cage_window_switch" or "cage_windows" or SimulatorTool.Name or Checkpoint.Name or ExtensionHub.Name))
             throw new CageException("CG803", "此本地窗口身份没有该工具的权限。");

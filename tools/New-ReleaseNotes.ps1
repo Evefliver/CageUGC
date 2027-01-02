@@ -25,6 +25,7 @@ $changes
 
 - [Windows x64 安装包](https://github.com/Evefliver/CageUGC/releases/download/v$PackageVersion/$packageName.zip)
 - [SHA-256 校验文件](https://github.com/Evefliver/CageUGC/releases/download/v$PackageVersion/$packageName.zip.sha256)
+- [Android 客户端](https://github.com/Evefliver/CageUGC/releases/download/v$PackageVersion/CageUGC-$PackageVersion-android.apk) · [APK 校验文件](https://github.com/Evefliver/CageUGC/releases/download/v$PackageVersion/CageUGC-$PackageVersion-android.apk.sha256)
 
 安装包的 SHA-256 为 ``$Sha256``。
 

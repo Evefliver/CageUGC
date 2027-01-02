@@ -1869,5 +1869,17 @@
         "effect": "confirm"
       }
     ]
+  },
+  {
+    "id": "media_record",
+    "title": "录像与独立录音",
+    "summary": "使用本机工作台的独立录制任务。不要用操作脚本或抓包工具代替。",
+    "requires": "用户已开启 MCP 录制。麦克风另需授权。使用对应桌面的实际范围和音源。",
+    "steps": [
+      {"name":"cage_media_record","arguments":{"action":"capabilities","desktop":"clone"},"expect":"检查权限、磁盘设置与来源。","effect":"observe"},
+      {"name":"cage_media_record","arguments":{"action":"prepare","desktop":"clone","kind":"video","source":"desktop","quality":"hd","fps":30,"sound":"system","audioQuality":"standard","durationSeconds":60},"expect":"仅 ready 可继续。空间不足须报告并停止。","effect":"observe"},
+      {"name":"cage_media_record","arguments":{"action":"start","planId":"$planId","requestId":"$unique"},"expect":"保留 jobId，重复查询使用相同请求号。","effect":"record"},
+      {"name":"cage_media_record","arguments":{"action":"status","jobId":"$jobId"},"expect":"检查任务状态和文件保存结果。","effect":"observe"}
+    ]
   }
 ]

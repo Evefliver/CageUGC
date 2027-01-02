@@ -25,6 +25,13 @@ internal static class ReleaseUpdateTests
             ReleaseUpdate.Parse(Metadata(false, true), "1.1.0") == null,
             "update selects newer stable packages from the official release");
         var hex = new string('a', 64);
+        check(!ReleaseUpdate.NewerStable(new Version(1,4,1),"1.5.0-beta.1+20270102.1") &&
+            ReleaseUpdate.NewerStable(new Version(1,5,0),"1.5.0-beta.1+20270102.1") &&
+            !ReleaseUpdate.NewerStable(new Version(1,5,0),"1.5.0-beta.invalid") &&
+            ReleaseUpdate.NewerStable(new Version(1,4,1),"1.4.0+20261230.1"),"stable and beta upgrade ordering");
+        foreach(bool previewFlag in new[]{false,true})
+            check(ReleaseUpdate.Parse(JsonSerializer.SerializeToElement(new{tag_name="v1.5.0-beta.1",draft=false,prerelease=previewFlag}),"1.4.0+20261230.1")==null,
+                "stable updater ignores beta tags with prerelease="+previewFlag);
         check(ReleaseUpdate.ReadChecksum(hex + "  " + package + ".zip", package + ".zip") == hex,
             "update reads the published package checksum");
 

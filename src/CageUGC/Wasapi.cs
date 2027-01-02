@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace CageUGC;
 
-// All capture is on a work-session render endpoint. No capture (microphone) endpoint is enumerated.
+// Legacy monitoring stays in the clone. Long recording uses a separately authorized endpoint.
 internal static class Wasapi
 {
     private const int Loopback = 0x20000, NoPersist = 0x80000;
@@ -267,18 +267,26 @@ internal static class Wasapi
     }
 
     internal static void Record(int duration, bool test, int? pid, Action ready,
-        Action<short[],int,int> write, Action guard,CancellationToken token)
+        Action<short[],int,int> write, Action guard,CancellationToken token,bool stereo=false,bool microphone=false)
     {
         using var scope = new Scope();
-        var dev = RemoteDevice(scope,out var info);
-        if (!info.Remote) throw new CageException("CG361","无法确认当前设备为分身远程输出，已拒绝采集。");
+        Device dev;
+        if(microphone && !stereo)throw new InvalidOperationException();
+        if(stereo && Sessions.Current==Sessions.Console){
+            Sessions.RequireOrdinaryDesktop();
+            scope.Enumerator().GetDefaultAudioEndpoint(microphone?1:0,0,out dev);
+            scope.Own(dev);
+        }else{
+            dev=RemoteDevice(scope,out var info);
+            if (microphone || !info.Remote) throw new CageException("CG361","无法确认当前设备为分身远程输出，已拒绝采集。");
+        }
         using var target = pid.HasValue ? VerifyProcess(pid.Value) : null;
         var client = target is null ? scope.Open(dev) : scope.Own(ProcessClient(target.Id));
-        Init(client,Loopback | (target is null ? ConvertPcm : 0),2_000_000);
+        Init(client,(microphone?0:Loopback) | (target is null ? ConvertPcm : 0),2_000_000);
         var reader = scope.Service<Capture>(client);
         var scratch = new short[2*48000];
         var mono = new short[48000];
-        IdleClock? idle = target is null ? new IdleClock(scope,dev) : null;
+        IdleClock? idle = !microphone && target is null ? new IdleClock(scope,dev) : null;
         var timer = Stopwatch.StartNew();
         int total=0;
         Client? pulse=null;
@@ -307,16 +315,16 @@ internal static class Wasapi
                     try
                     {
                         if (frames>mono.Length) throw new CageException("CG361","音频包超出预期范围。");
-                        if ((flags&2)!=0 || src==IntPtr.Zero) Array.Clear(mono,0,frames);
+                        if ((flags&2)!=0 || src==IntPtr.Zero) Array.Clear(stereo?scratch:mono,0,stereo?frames*2:frames);
                         else
                         {
                             Marshal.Copy(src,scratch,0,frames*2);
-                            for(int i=0;i<frames;i++) mono[i]=(short)((scratch[2*i]+scratch[2*i+1])/2);
+                            if(!stereo)for(int i=0;i<frames;i++) mono[i]=(short)((scratch[2*i]+scratch[2*i+1])/2);
                         }
                     }
                     finally { reader.ReleaseBuffer(frames); }
                     int take=Math.Min(frames,duration*48-total);
-                    if (take>0) write(mono,take,total==0 ? flags & ~1 : flags);
+                    if (take>0) write(stereo?scratch:mono,take,total==0 ? flags & ~1 : flags);
                     total+=take;
                     reader.GetNextPacketSize(out packet);
                 }

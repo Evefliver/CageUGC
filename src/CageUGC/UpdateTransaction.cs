@@ -198,8 +198,8 @@ internal static class UpdateTransaction
             if(!File.Exists(index)||new FileInfo(index).Length>8192)return null;
             var value=JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(index),Store.Wire);
             if(value==null||value.To!=current||value.From==null||value.From.Length>100||
-                !Version.TryParse(value.From.Split('+')[0],out var old)||!Version.TryParse(current.Split('+')[0],out var active)||
-                old>=active||!Guid.TryParseExact(value.Job,"N",out _))return null;
+                !Version.TryParse(current.Split('+')[0],out var active)||!ReleaseUpdate.NewerStable(active,value.From)||
+                !Guid.TryParseExact(value.Job,"N",out _))return null;
             string job=Path.Combine(Path.GetDirectoryName(index)!,value.Job);
             string file=Checked(job,"files.json");
             if(!File.Exists(file)||new FileInfo(file).Length>6L*1024*1024||Digest(file)!=value.Manifest)return null;

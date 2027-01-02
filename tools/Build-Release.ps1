@@ -7,11 +7,15 @@ param(
     [string]$BuildRoot = '',
     [string]$Configuration = 'Release',
     [ValidateSet('Full','Modular')][string]$UpdateMode = 'Modular',
+    [string]$ReuseMediaBase = '',
     [switch]$AllowPrebuiltNative
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+if(!$env:CageMediaDir){& (Join-Path $PSScriptRoot 'Install-MediaBuild.ps1')}
+if((Get-FileHash -LiteralPath (Join-Path $env:CageMediaDir 'ffmpeg.exe')).Hash -ne 'F67121C0994435311151BB4A04F715EE91401AD96F9F5FBDB614FFC66663683C' -or
+   (Get-FileHash -LiteralPath (Join-Path $env:CageMediaDir '..\LICENSE.txt')).Hash -ne 'DA7EABB7BAFDF7D3AE5E9F223AA5BDC1EECE45AC569DC21B3B037520B4464768'){throw 'Unverified media build or license.'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -54,6 +58,30 @@ if ($BuildRoot) {
     $objNative = Join-Path $BuildRoot 'native\QxWindowCapture.dll'
     $publishArgs += @('--artifacts-path', $BuildRoot, "-p:CageQxOutput=$objNative")
 }
+if($ReuseMediaBase) {
+    $ReuseMediaBase = (Resolve-Path -LiteralPath $ReuseMediaBase).Path
+    if(!$BuildRoot){throw 'Supply an isolated build root for native reuse.'}
+    $nativeInputs=@{
+       'Modules\Compute\CageUGC.Compute.dll'='99724F8895B1381D4432260133E48112892D752A1022290C775C7E5510BD619E'
+       'Modules\Capture\CageUGC.Capture.dll'='14F666D273E6C1F4D1793D1314427D1FAE0C76A18EBE22B3B8D9E15AF45F6F83'
+       'Modules\Graphics\catalog.json'='8B881D3081DC4C54F87840E2915995996A4CFE1D4FBD68E9FF982F18A8B3E3A5'
+    }
+    foreach($path in $nativeInputs.Keys){
+        if((Get-FileHash -LiteralPath (Join-Path $ReuseMediaBase $path)).Hash -ne $nativeInputs[$path]){throw 'Unexpected base module.'}
+    }
+    foreach($src in @('src/Compute/lib.rs','src/QxWindowCapture/WindowCapture.cpp')){
+        git -C $repoRoot diff --quiet v1.4.0 -- $src
+        if($LASTEXITCODE){throw 'Rebuild modified native sources.'}
+    }
+    $compute = Join-Path $BuildRoot 'native\CageUGC.Compute.dll'
+    New-Item -ItemType Directory -Path (Split-Path $objNative) -Force | Out-Null
+    if((Test-Path $objNative) -or (Test-Path $compute)){throw 'Choose an unused build root.'}
+    Copy-Item (Join-Path $ReuseMediaBase 'Modules\Capture\CageUGC.Capture.dll') $objNative
+    Copy-Item (Join-Path $ReuseMediaBase 'Modules\Compute\CageUGC.Compute.dll') $compute
+    (Get-Item $compute).LastWriteTime=Get-Date
+    (Get-Item $objNative).LastWriteTime=Get-Date
+    $publishArgs += "-p:ComputeDll=$compute"
+}
 if ($AllowPrebuiltNative) { $publishArgs += '-p:CageQxUsePrebuilt=true' }
 Write-Host ('Running: dotnet ' + ($publishArgs -join ' '))
 & dotnet @publishArgs
@@ -91,7 +119,7 @@ foreach ($assembly in @('Core', 'Wpf', 'WinForms')) {
 }
 
 Copy-Item (Join-Path $repoRoot 'launch\*.cmd') -Destination $stageDir -Force
-$guide = [IO.File]::ReadAllText((Join-Path $repoRoot 'docs\DESKTOP-1.4.0.md')).Replace('](../','](')
+$guide = [IO.File]::ReadAllText((Join-Path $repoRoot ('docs\DESKTOP-'+($version.Split('-')[0])+'.md'))).Replace('](../','](')
 [IO.File]::WriteAllText((Join-Path $stageDir 'README.md'),$guide,[Text.UTF8Encoding]::new($false))
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\API-1.2.0.md') -Destination $docs
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs\MCP-TOOLS.md') -Destination $docs
@@ -105,7 +133,20 @@ $archiveName = 't3-0.1.18-win32-x64.zip'
 $t3Hash = 'BEB0551CC980EA54C04901D3F4266510EFA307D27B03FD7F8048A7A41784D26E'
 $componentDir = Join-Path $stageDir 'Modules'
 New-Item -ItemType Directory -Path $componentDir -Force | Out-Null
+if($ReuseMediaBase){
+    $graphics=Join-Path $componentDir 'Graphics'
+    New-Item -ItemType Directory -Path $graphics | Out-Null
+    $catalog=[IO.File]::ReadAllText((Join-Path $ReuseMediaBase 'Modules\Graphics\catalog.json'))
+    foreach($e in ($catalog | ConvertFrom-Json)){
+        $src=Join-Path $repoRoot ('artifacts\release\1.4.0-github\'+$e.archive)
+        if((Get-FileHash -LiteralPath $src).Hash -ne $e.digest){throw 'Graphics payload mismatch.'}
+        $new=$e.archive.Replace('1.4.0',$version)
+        if(!(Test-Path -LiteralPath (Join-Path $OutputRoot $new))){Copy-Item $src (Join-Path $OutputRoot $new)}
+    }
+    [IO.File]::WriteAllText((Join-Path $graphics 'catalog.json'),$catalog.Replace('CageUGC-1.4.0-','CageUGC-'+$version+'-'))
+} else {
 & (Join-Path $PSScriptRoot 'Build-Splat.ps1') -Destination (Join-Path $componentDir 'Graphics') -WorkRoot ([string]$env:CAGE_SPLAT_BUILD) -OutputRoot $OutputRoot -Package $packageName
+}
 $examples = Join-Path $stageDir 'Examples'
 New-Item -ItemType Directory -Path $examples -Force | Out-Null
 foreach ($tool in @('cage-client.cjs','cage_client.py','canvas-helper.cjs','canvas-stdio.json','canvas-rest.json','canvas-mcp-http.json')) {
@@ -130,6 +171,15 @@ Copy-Item (Join-Path $repoRoot 'licenses') -Destination (Join-Path $stageDir 'Li
 Copy-Item (Join-Path $repoRoot 'LICENSE') -Destination (Join-Path $stageDir 'LICENSE') -Force
 Copy-Item (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.md') -Destination (Join-Path $stageDir 'THIRD-PARTY-NOTICES.md') -Force
 
+$packages=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $HOME '.nuget\packages'}
+foreach($item in @('sipsorcery\10.0.24\LICENSE.md','sipsorcerymedia.abstractions\10.0.24\LICENSE.md','concentus\2.2.3\LICENSE')){
+    Copy-PackageFile (Join-Path $packages $item) ('Licenses\'+($item.Replace('\','-'))+'.txt')
+}
+if($env:CageMediaDir){
+    $mediaExe=Join-Path $stageDir 'Runtime\Media\ffmpeg.exe'
+    if((Get-FileHash $mediaExe).Hash -ne 'F67121C0994435311151BB4A04F715EE91401AD96F9F5FBDB614FFC66663683C'){throw 'Unexpected media binary'}
+    Copy-PackageFile (Join-Path $env:CageMediaDir '..\LICENSE.txt') 'Licenses\FFmpeg-LGPL.txt'
+}
 # Verify the original Apache-2.0 model files before packaging them.
 $models = @{
     det = '4D97C44A20D30A81AAD087D6A396B08F786C4635742AFC391F6621F5C6AE78AE'

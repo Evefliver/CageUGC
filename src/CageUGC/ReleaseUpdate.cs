@@ -25,13 +25,21 @@ internal static class ReleaseUpdate
         return Parse(release.RootElement, Program.Version);
     }
 
+    internal static bool NewerStable(Version available, string installed)
+    {
+        var parts=installed.Split('+')[0].Split("-beta.",StringSplitOptions.None);
+        bool beta=parts.Length==2 && int.TryParse(parts[1],out int n) && n>0 && n.ToString()==parts[1];
+        return (parts.Length==1 || beta) && Version.TryParse(parts[0],out var current) &&
+            (available>current || beta && available==current);
+    }
+
     internal static Release? Parse(JsonElement json, string installed)
     {
         string? tag = Mcp.Str(json, "tag_name");
         if (Mcp.Flag(json, "draft") != false || Mcp.Flag(json, "prerelease") != false ||
             tag == null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var available) ||
             available.Build < 0 || available.Revision >= 0 || tag != $"v{available}" ||
-            !Version.TryParse(installed.Split('+')[0], out var current) || available <= current)
+            !NewerStable(available,installed))
             return null;
         string package = $"CageUGC-{available}-win-x64";
         Uri Asset(string name)
@@ -249,7 +257,7 @@ internal static class ReleaseUpdate
             UpdateTransaction.Restore(record,root,progress);
             return "已恢复至 "+record.Info.From;
         }
-        if(!Version.TryParse(current.Split('+')[0],out var previous)||Version.Parse(Program.Version.Split('+')[0])<=previous)
+        if(!Version.TryParse(Program.Version.Split('+')[0],out var available)||!NewerStable(available,current))
             throw new IOException("无法确认当前版本，或安装目录已经是相同或更高版本。");
         UpdateTransaction.Install(root,job,current,Program.Version,progress,()=>Probe(root,Program.Version));
         return "已安装 "+Program.Version;

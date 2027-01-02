@@ -45,13 +45,18 @@ internal sealed class Performance
             Math.Max(1, Environment.ProcessorCount) * 100, 0, 100);
         previous = current;
         previousTime = now;
-        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
-        double? memoryPercent = GlobalMemoryStatusEx(ref memory) ? memory.Load : null;
+        double? memoryPercent = SystemMemoryLoad();
         highSamples = cpuPercent >= threshold || memoryPercent >= 92 ? Math.Min(2, highSamples + 1) : 0;
         bool pressure = highSamples >= 2;
         if (pressure != (Latest?.Pressure ?? false))
             Store.Log("info", pressure ? "CG501" : "CG502", pressure ? "持续高负载，已降低采样频率并延长截图冷却。" : "负载恢复。");
         return Latest = new(cpuPercent, ram / (1024 * 1024), count, memoryPercent, pressure);
+    }
+
+    internal static double? SystemMemoryLoad()
+    {
+        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref memory) ? memory.Load : null;
     }
 
     [StructLayout(LayoutKind.Sequential)]

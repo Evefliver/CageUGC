@@ -10,10 +10,10 @@
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\CageUGC.ico</ApplicationIcon>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <OnnxCpuVersion>1.32.0</OnnxCpuVersion>
-    <FileVersion>1.4.0.1230</FileVersion>
-    <InformationalVersion>1.4.0+20261230.1</InformationalVersion>
+    <FileVersion>1.4.1.103</FileVersion>
+    <InformationalVersion>1.4.1+20270102.1</InformationalVersion>
     <Authors>Evefliver</Authors>
     <Copyright>Copyright (c) 2026 Evefliver</Copyright>
     <Description>面向 Windows x64 子会话的分身桌面与自动化工作台</Description>
@@ -36,6 +36,9 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App"/>
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="$(OnnxCpuVersion)" GeneratePathProperty="true"/>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50"/>
+    <PackageReference Include="SIPSorcery" Version="10.0.24"/>
+    <EmbeddedResource Include="Media/Remote.html" LogicalName="CageUGC.Remote.html"/>
+    <Content Include="$(CageMediaDir)\ffmpeg.exe" Link="Media\ffmpeg.exe" Condition="Exists('$(CageMediaDir)\ffmpeg.exe') and '$(CageMediaDir)'!=''" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <Resource Include="Assets\CageUGC.png"/>
     <EmbeddedResource Include="Assets\Legacy-1.2.1.json" LogicalName="CageUGC.Legacy.json"/>
     <EmbeddedResource Include="Assets\ReleaseNotes.json" LogicalName="CageUGC.ReleaseNotes.json"/>

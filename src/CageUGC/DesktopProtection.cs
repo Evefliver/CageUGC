@@ -4,6 +4,7 @@ internal static class DesktopProtection
 {
     internal static readonly AsyncLocal<Action?> Recheck = new();
     private static string DirectoryPath => Path.Combine(Store.Root, "Guard");
+    internal static long PauseVersion => File.GetLastWriteTimeUtc(Path.Combine(DirectoryPath,"paused")).Ticks;
     internal static bool Paused => File.Exists(Path.Combine(DirectoryPath, "paused"));
 
     internal static void SetPaused(bool paused)
@@ -12,7 +13,8 @@ internal static class DesktopProtection
         string path = Path.Combine(DirectoryPath, "paused");
         if (paused)
         {
-            using var marker = new FileStream(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+            using var marker = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+            marker.WriteByte(1);
         }
         else File.Delete(path);
         Store.Log("info", "CG310", paused ? "用户暂停分身自动操作。" : "用户恢复分身自动操作。");

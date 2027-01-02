@@ -235,6 +235,7 @@
                                     AutomationProperties.Name="分身桌面"/>
                             <Button x:Name="SimulatorViewButton" Content="2D 模拟器" Click="OpenSimulator" Style="{StaticResource WorkspaceChoice}"
                                     AutomationProperties.Name="2D 模拟器" ToolTip="编辑与预览、图元拼图和模拟器更新"/>
+                            <Button x:Name="MediaLaunch" Content="远控与录制" Click="OpenMedia" Style="{StaticResource WorkspaceChoice}" ToolTip="远程桌面、录制和分身性能"/>
                             <Button x:Name="FilesViewButton" Content="文件传输" Click="OpenExchange" Style="{StaticResource WorkspaceChoice}"
                                     AutomationProperties.Name="文件传输"/>
                         </StackPanel>
@@ -288,7 +289,9 @@
             <Grid Grid.Row="2">
                 <Border x:Name="PreviewCard" Background="{DynamicResource PreviewBg}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="12">
                     <Grid>
-                        <Grid x:Name="PreviewDock" ClipToBounds="True" Margin="3" SizeChanged="PreviewSizeChanged"/>
+                        <ScrollViewer x:Name="PixelScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" CanContentScroll="False">
+                            <Grid x:Name="PreviewDock" ClipToBounds="True" Margin="3" SizeChanged="PreviewSizeChanged"/>
+                        </ScrollViewer>
                         <Border x:Name="EmptyView" Background="{DynamicResource Surface}" CornerRadius="11">
                         <StackPanel Margin="26" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="430">
                             <Border Width="58" Height="58" Background="{DynamicResource Tint}" CornerRadius="16" HorizontalAlignment="Center">

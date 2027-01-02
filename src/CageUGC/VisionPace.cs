@@ -21,9 +21,12 @@ internal sealed class VisionPace
 
     internal async Task Begin(bool pressure, CancellationToken stop)
     {
+        bool protect = MediaCenter.Worker && GameGuard.Active;
         if (started != 0)
         {
-            int delay = Interval(costMs, unchanged, pressure) - (int)Math.Min(1000, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            int gap = Interval(costMs, unchanged, pressure || protect);
+            if (protect) gap = Math.Max(gap, 1000 / GameGuard.LiveRate(30,true,MediaCenter.High));
+            int delay = gap - (int)Math.Min(1000, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             if (delay > 0) await Task.Delay(delay, stop);
         }
         started = Stopwatch.GetTimestamp();

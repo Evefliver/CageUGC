@@ -34,7 +34,7 @@ internal sealed class CloneRdpHost() : Forms.AxHost("A0C63C30-F08D-4AB4-907C-349
 
     internal int ConnectionState => IsHandleCreated ? Convert.ToInt32(Get(Client, "Connected"), CultureInfo.InvariantCulture) : 0;
 
-    internal void Connect(int width, int height, bool renderAudio)
+    internal void Connect(int width, int height, bool renderAudio, bool background = false)
     {
         CreateControl();
         if (ConnectionState != 0) return;
@@ -76,11 +76,14 @@ internal sealed class CloneRdpHost() : Forms.AxHost("A0C63C30-F08D-4AB4-907C-349
         object local = true;
         var extended = (IRdpExtendedSettings)client;
         extended.SetProperty("ConnectToChildSession", ref local);
+        if (background && !TrySetExtended(extended, "EnableHardwareMode", false))
+            Store.Log("warning", "CG505", "当前 RDP 组件不支持关闭硬件辅助解码。");
         UpscaleAvailable = TrySetExtended(extended, "EnableZoom", true);
         RelativeMouseAvailable = TrySetExtended(extended, "AllowRelativeMouseMode", true);
         Subscribe();
         disconnectRequested = false;
         AuthenticationPending = false;
+        GameGuard.BeforeConnect();
         Invoke(client, "Connect");
     }
 

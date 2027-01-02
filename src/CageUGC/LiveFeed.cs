@@ -288,8 +288,9 @@ internal sealed class LiveFeed
                     pulse.TrySetResult();
                     pulse = NewPulse();
                 }
-                int rate = OperationTiming.Current.Value?.Pressure == true ? Math.Min(fps, 8) :
+                int rate = (OperationTiming.Current.Value?.Pressure == true || MediaCenter.High || MediaCenter.RecordingFirst) && MediaCenter.Config.Priority!="ai" ? Math.Min(fps, MediaCenter.Config.Priority=="program" ? 6 : 8) :
                     idle > 18 ? Math.Min(fps, 8) : idle > 8 ? Math.Min(fps, 14) : fps;
+                rate = GameGuard.LiveRate(rate, MediaCenter.Worker && GameGuard.Active, MediaCenter.High);
                 int remaining = 1000 / rate - (int)Stopwatch.GetElapsedTime(begin).TotalMilliseconds;
                 await Task.Delay(Math.Max(1, remaining), stop).ConfigureAwait(false);
             }

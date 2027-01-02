@@ -197,6 +197,12 @@ internal static class Mcp
         Declare("cage_miliastra_state", "按锚点识别离线 BetterUGC 窗口，返回 matched、page、score 和 pages。此结果只反映离线编辑器。", true, new { window = TextField }),
         Declare("cage_miliastra_open", "调用离线 BetterUGC 工作流，page 选 focus、classic_archives、main_editor、sandbox 或 resources。可能聚焦和输入。检查 ok、steps 后再确认目标页。", false, new { page = new { type = "string", @enum = new[] { "focus", "classic_archives", "main_editor", "sandbox", "resources" } }, window = TextField }, "page"),
         Declare("cage_history", "list 默认看最近 30 项已记录动作。先查 lastUndoable。undo 仅能回退最近未撤销且提供逆操作的控件编辑，如 set_value、toggle、expand、collapse。redo 重做，clear 清空历史。不能撤销普通点击、键入或游戏操作。", false, new { action = Choice("list","undo","redo","clear"), limit = DefaultRange(1,100,30) }),
+        Declare("cage_media_record","本机授权后可录制主桌面或分身。先 capabilities，prepare 预检，再 start(planId,requestId)。status/stop 按 jobId。区域为物理像素。",false,
+            new {action=Choice("capabilities","prepare","start","status","stop"), desktop=Choice("main","clone"),
+                kind=Choice("video","audio"), source=Choice("desktop","window","region"), hwnd=NumberField,
+                x=NumberField,y=NumberField,width=NumberField,height=NumberField, quality=Choice("original","ultra","hd","sd"),
+                fps=NumberField, sound=Choice("none","system","process","both"),pid=NumberField,mic=FlagField,
+                playbackGain=Range(0,200),micGain=Range(0,200),audioQuality=Choice("economy","standard","high"), durationSeconds=Range(1,14400),planId=TextField,requestId=TextField,jobId=TextField},"action"),
         Declare("cage_record", "录制支持的分身操作和原始参数，可能保存输入文字，勿录入敏感内容。start 开始，status 查已收步骤，stop 保存，cancel 放弃，learn 从最近未撤销历史学习。list、delete 管理录制脚本，overwrite=true 可覆盖。实时操控、短队列、cage_qx、独立网页、模拟器、扩展、音频等不由此工具录制。停止后看 recorded 和 steps。", false, new { action = Choice("start","stop","cancel","status","list","delete","learn"), name = TextField, description = TextField, last = DefaultRange(1,50,20), overwrite = FlagField }),
         Declare("cage_script", "list 返回 builtins 和 learned。run 传 name，先核对脚本参数和目标。支持窗口、文字、千星导航、GIL 核验及已录制脚本。回放按序执行，可能写入或发送输入，失败查看 failedAt 或具体结果。delete 只删除已录制脚本。", false,
             new { action = Choice("list","run","delete"), name = TextField, title = TextField, text = TextField, mode = TextField, timeoutMs = NumberField,
@@ -526,6 +532,7 @@ internal static class Mcp
             return SetupEndpoint.Route(actor,parameters,stop);
         if (name == "cage_operate" && Flag(Arguments(parameters), "dryRun") == true)
             return Task.FromResult(DesktopOperation.Preview(Arguments(parameters)));
+        if(name==MediaCenter.Tool) return SessionPipe.Request(checked((int)Sessions.Console),parameters,true,actor,stop);
         if(name==ExtensionHub.Name && (actor.Role!="worker"||Str(Arguments(parameters),"action")!="call"))
             return SessionPipe.Request(checked((int)Sessions.Console),parameters,viewer:true,actor,cancellation:stop);
         if (name==Checkpoint.Name && Str(Arguments(parameters),"action")=="validate")return Checkpoint.Call(Arguments(parameters),new Settings(),true,stop);
@@ -597,7 +604,7 @@ internal static class Mcp
         if (args.ValueKind is not (JsonValueKind.Object or JsonValueKind.Undefined))
             throw new CageException("CG113", "MCP arguments 必须是对象。");
         string? window = Str(args, "window");
-        bool pressure = sample?.Pressure == true;
+        bool pressure = sample?.Pressure == true || MediaCenter.Worker && GameGuard.Active;
         if (OperationTiming.Current.Value is { } timing) timing.Pressure = pressure;
         switch (name)
         {
@@ -606,7 +613,7 @@ internal static class Mcp
                 try { Sessions.RequireInteractive(); }
                 catch (CageException error) { desktopError = error; }
                 return ToolResult.From(new { session = Sessions.Current, active = Sessions.IsActive(Sessions.Current),
-                    desktopReady = desktopError is null,
+                    desktopReady = desktopError is null, gameProtection = GameGuard.Active,
                     desktopError = desktopError is null ? null : new { desktopError.Code, desktopError.Message },
                     inputAllowed = inputAllowed && !DesktopProtection.Paused, screen = DesktopTools.ScreenSize(), sample, version = Program.Version });
             case "cage_windows": return ToolResult.From(DesktopTools.Windows(Flag(args, "includeMinimized") == true));
@@ -622,6 +629,9 @@ internal static class Mcp
             case "cage_apps":
                 return ToolResult.From(new { apps = new[] { "game", "browser", "files", "resources", "notepad" },
                     projects = settings.Apps.Select((app, index) => new { app = "project", index, app.Name }) });
+            case "cage_launch" when MediaCenter.Worker && Str(args, "app") is "game" or "project"
+                && GameGuard.Protected(GameGuard.Refresh()):
+                throw new CageException(GameGuard.Code,"主桌面保护中，暂不接受分身游戏或项目启动请求。请稍后重试。");
             case "cage_launch" when Str(args, "app") == "game":
             {
                 var plan = GameLocation.Resolve(settings.Game);

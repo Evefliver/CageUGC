@@ -1,5 +1,11 @@
 # Third-Party Notices 与许可证说明
 
+## 1.5.0 预览新增组件
+
+- Windows 媒体引擎使用独立进程 [FFmpeg](https://github.com/FFmpeg/FFmpeg/commit/98908e3a4e) 和 [Windows LGPL 构建](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，构建标识 N-131247-g98908e3a4e-20270101。许可证见随包 Licenses/FFmpeg-LGPL.txt。可以在本机设置中改用兼容的独立程序。
+- [SIPSorcery](https://www.nuget.org/packages/SIPSorcery/10.0.24) 和 SIPSorceryMedia.Abstractions 10.0.24、Concentus 2.2.3 的许可证见随包 Licenses。SIPSorcery 含额外使用和地域限制，部署、使用和分发前请检查许可全文。
+- Android 使用 [WebRTC Android SDK](https://github.com/webrtc-sdk/android) 144.7559.15，原生库使用 [WebRTC 许可证](https://webrtc.googlesource.com/src/+/refs/heads/main/LICENSE)。本地测试包不含正式发布签名。
+
 ## 1. 项目主体：MIT + NO CLAUDE License（MITNC-1.0）
 
 Copyright (c) 2026 Evefliver

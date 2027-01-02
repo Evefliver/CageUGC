@@ -62,6 +62,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Write-Host 'Wrapped step completed successfully.'
 
+      - name: Prepare pinned FFmpeg
+        shell: pwsh
+        run: ./tools/Install-MediaBuild.ps1
+
       - name: Verify public source tree hygiene and license files
         shell: pwsh
         run: |

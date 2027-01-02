@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CageUGC · 远程桌面</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.6 system-ui,"Microsoft YaHei";margin:0;background:#f1f5fa;color:#192839}main{max-width:1360px;margin:auto;padding:16px}header,nav{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header{justify-content:space-between;margin:0 0 14px}h1{font-size:20px;margin:0}small{font-size:12px;font-weight:400;color:#566881}b{color:#175db5}button,input,select{font:inherit;max-width:100%;padding:8px 12px;background:white;color:#193555;border:1px solid #d5dfe9;border-radius:8px}button{cursor:pointer}button:disabled{opacity:.58;cursor:default}button.on,button[type=submit]{background:#175db5;color:white}label{display:grid;gap:4px;font-size:13px}form{display:grid;gap:14px;background:#fff;max-width:470px;margin:6vh auto;padding:24px;border-radius:18px;border:1px solid #dde5ee}form h2{margin:0;font-size:19px}input,select{font-size:16px}video{width:100%;display:block;background:#122339;touch-action:none;max-height:78vh;object-fit:contain;border-radius:10px;margin:10px 0}#msg{word-break:break-word}#msg.bad{color:#a42b37}section:fullscreen{background:#122339;display:flex;flex-direction:column;justify-content:center}section:fullscreen video{max-height:calc(100vh - 110px)}[hidden]{display:none!important}@media(max-width:580px){main{padding:9px}form{padding:16px}nav{gap:4px}button,select{padding:8px}}
+</style>
+<main>
+<header><h1><b>◈ CageUGC</b>　远程桌面 <small>{{CAGE_VERSION}}</small></h1><span id="msg" role="status">等待连接</span></header>
+<form id="login"><h2>连接到这台电脑</h2>
+<label>目标桌面<select id="desk"><option value="clone">分身桌面</option><option value="main">主桌面</option></select></label>
+<label>验证方式<select id="mode"><option value="pair">设备配对</option><option value="trusted">已配对设备</option><option value="password">固定访问密码</option><option value="temp">临时访问码</option><option value="manual">请求主机确认</option></select></label>
+<label id="secret">密码或访问码<input type="password" id="code" autocomplete="off" maxlength="256"></label>
+<button type="submit" id="connect">连接并观看</button>
+<small>切换桌面时重新验证权限。配对只在受信任的个人设备上使用。</small>
+<button type="button" id="forget">清除此设备的配对</button></form>
+<section id="live" hidden><nav><button id="back">切换桌面</button><button id="take" class="on">接管</button><button id="give">交还 AI</button>
+<select id="quality" aria-label="远控画质"><option value="auto">自动</option><option value="original">原画</option><option value="ultra">超清</option><option value="hd">高清</option><option value="smooth">流畅</option></select>
+<button id="sound">播放声音</button><button id="full">全屏</button><button id="exit">断开</button></nav>
+<video muted autoplay playsinline id="screen"></video>
+<nav><button id="lock">相对鼠标</button><button id="right">右键</button><button id="esc">Esc</button><button id="enter">Enter</button><button id="space">空格</button><button id="keys">键盘</button><input hidden id="ime" placeholder="英文与数字" autocomplete="off"></nav></section>
+</main>
+<script>
+const el=id=>document.getElementById(id), v=el('screen'), txt=(s,b=false)=>{el('msg').textContent=s;el('msg').className=b?'bad':''}
+let peer,channel,held=false,interval,can=false,stream,down=false,longpress,prevY,prevLost=0,prevIn=0
+const send=obj=>{if(channel?.readyState==='open')channel.send(JSON.stringify(obj))}
+const control=o=>{if(held)send(o)}
+const state=b=>{held=b;el('take').textContent=b?'退回观看':'接管';if(!b)document.exitPointerLock?.()}
+function release(){if(held)send({type:'release'});state(false);down=false;clearTimeout(longpress);longpress=null}
+function quit(message='已断开'){
+ release();send({type:'bye'});clearInterval(interval);let p=peer;peer=null;channel=null;p?.close()
+ v.srcObject=null;el('login').hidden=false;el('live').hidden=true;el('connect').disabled=false;txt(message)
+}
+function mode(){el('secret').hidden=['trusted','manual'].includes(el('mode').value)}
+el('mode').onchange=mode
+if(localStorage.getItem('cage_device'))el('mode').value='trusted'
+mode()
+el('forget').onclick=()=>{localStorage.removeItem('cage_device');el('mode').value='pair';mode();txt('配对已移除')}
+el('login').onsubmit=async e=>{
+ e.preventDefault();el('connect').disabled=true;txt('正在验证…')
+ try{
+ if(!isSecureContext)throw Error('请通过可信 HTTPS 或本机地址访问')
+ const p=peer=new RTCPeerConnection();stream=new MediaStream();v.srcObject=stream
+ p.addTransceiver('video',{direction:'recvonly'});p.addTransceiver('audio',{direction:'recvonly'})
+ p.ontrack=e=>stream.addTrack(e.track)
+ const c=channel=p.createDataChannel('control')
+ c.onmessage=e=>{if(p!==peer)return;state(e.data==='control');if(e.data==='busy')txt('分身忙，请稍后重试')}
+ c.onclose=()=>{if(p===peer)quit('控制连接已断开')}
+ p.onconnectionstatechange=()=>{if(p===peer&&['closed','failed','disconnected'].includes(p.connectionState))quit('媒体通道断开，请检查网络或中继')}
+ await p.setLocalDescription(await p.createOffer())
+ await new Promise(r=>{if(p.iceGatheringState==='complete')r();p.onicegatheringstatechange=()=>{if(p.iceGatheringState==='complete')r()};setTimeout(r,3000)})
+ let m=el('mode').value
+ const resp=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json','X-Cage-Client':'1'},body:JSON.stringify({desktop:el('desk').value,mode:m,credential:m==='trusted'?localStorage.getItem('cage_device')||'':el('code').value,quality:el('quality').value,device:window.chrome?.webview?'Windows':'Web',offer:p.localDescription.sdp})})
+ const a=await resp.json();if(a.error)throw Error(a.error)
+ if(a.token){localStorage.setItem('cage_device',a.token);el('mode').value='trusted';mode()}
+ el('code').value='';can=a.control;el('take').disabled=!can
+ await p.setRemoteDescription({type:'answer',sdp:a.sdp})
+ el('login').hidden=true;el('live').hidden=false;txt('等待媒体…')
+ el('give').hidden=!can||el('desk').value!=='clone'
+ interval=setInterval(async()=>{
+   if(p!==peer)return;send({type:'ping'})
+   for(const s of (await p.getStats()).values())if(s.type==='inbound-rtp'&&s.kind==='video'){
+    let lost=s.packetsLost-prevLost,received=s.packetsReceived-prevIn;prevLost=s.packetsLost;prevIn=s.packetsReceived
+    if(received>0)send({type:'network',value:lost>received*.07?0:lost>received*.02?1:2})
+    txt(el('desk').selectedOptions[0].text+' · '+(held?'手动控制':'观看')+' · '+v.videoWidth+' × '+v.videoHeight+' · '+(s.framesPerSecond||0)+' fps')
+   }
+ },1500)
+ }catch(ex){quit();txt(ex.message,true)}
+}
+el('exit').onclick=()=>quit()
+el('back').onclick=()=>{quit();el('desk').selectedIndex=1-el('desk').selectedIndex}
+el('quality').onchange=e=>send({type:'quality',value:e.target.value})
+el('take').onclick=()=>{held?release():send({type:'take'});el('take').blur()}
+el('give').onclick=()=>send({type:'give'})
+el('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():el('live').requestFullscreen?.()
+el('lock').onclick=()=>{if(held&&v.requestPointerLock)v.requestPointerLock();else txt('请先接管，并使用支持相对鼠标的浏览器')}
+el('sound').onclick=()=>{v.muted=!v.muted;v.play();el('sound').textContent=v.muted?'播放声音':'静音'}
+function point(e){
+ let r=v.getBoundingClientRect(),k=Math.min(r.width/v.videoWidth,r.height/v.videoHeight)
+ let x=(e.clientX-r.left-r.width/2)/(k*v.videoWidth)+.5,y=(e.clientY-r.top-r.height/2)/(k*v.videoHeight)+.5
+ if(!(x>=0&&x<=1&&y>=0&&y<=1))return false
+ control({type:'move',x,y});return true
+}
+function tap(type,code){control({type,code,down:true});control({type,code,down:false})}
+v.oncontextmenu=e=>e.preventDefault()
+v.onpointerdown=e=>{
+ if(!held||!e.isPrimary||(!document.pointerLockElement&&!point(e)))return
+ v.setPointerCapture(e.pointerId);down=true
+ if(e.pointerType==='touch')longpress=setTimeout(()=>{longpress=null;down=false;tap('button',2)},600)
+ else control({type:'button',code:e.button,down:true})
+}
+v.onpointermove=e=>{
+ if(!held||!e.isPrimary)return
+ if(document.pointerLockElement===v)return control({type:'relative',x:Math.round(e.movementX),y:Math.round(e.movementY)})
+ if(longpress&&down){clearTimeout(longpress);longpress=null;control({type:'button',code:0,down:true})}
+ point(e)
+}
+v.onpointerup=e=>{if(!down)return;down=false;if(longpress){clearTimeout(longpress);longpress=null;tap('button',0)}else control({type:'button',code:e.button,down:false})}
+v.onpointercancel=release
+v.ontouchmove=e=>{if(e.touches.length===2){let y=e.touches[0].clientY;if(prevY)control({type:'wheel',delta:Math.round((y-prevY)*8)});prevY=y}}
+v.ontouchend=()=>prevY=null
+v.onwheel=e=>{if(held){e.preventDefault();control({type:'wheel',delta:-Math.sign(e.deltaY)*120})}}
+el('keys').onclick=()=>{el('ime').hidden=!el('ime').hidden;if(!el('ime').hidden)el('ime').focus()}
+el('ime').oninput=e=>{for(let ch of e.target.value.toUpperCase())if(/[A-Z0-9 ]/.test(ch))tap('key',ch.charCodeAt(0));e.target.value=''}
+for(let [id,key] of [['esc',27],['enter',13],['space',32]])el(id).onclick=()=>tap('key',key)
+el('right').onclick=()=>tap('button',2)
+window.onkeydown=window.onkeyup=e=>{if(!held||e.target===el('ime')||e.target.tagName==='SELECT')return;e.preventDefault();if(!e.repeat)control({type:'key',code:e.keyCode,down:e.type==='keydown'})}
+window.onblur=release;window.onpagehide=()=>quit()
+</script></html>

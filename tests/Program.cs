@@ -5,6 +5,14 @@ using System.IO;
 using System.Text.Json;
 using CageUGC;
 
+if(args is ["--game-guard"]){await GameGuardChecks.Run();return;}
+if(args.FirstOrDefault()=="--media-load"){
+    if(args.Length!=3)throw new ArgumentException("Supply the protected viewer installation ID.");
+    MediaLoadFixture.Run(args[1],args[2]);return;
+}
+if(args is ["--media-ui",var uiDir]){MediaUiCheck.Run(uiDir);return;}
+if(args is ["--media-window",var windowBin,var windowDir]){Environment.ExitCode=MediaWindowChecks.Run(windowBin,windowDir);return;}
+if(args is ["--media-check",var ffBin,var testDir]){await MediaChecks.Run(ffBin,testDir);return;}
 if(args is ["--fit-packages",var packagesForFit,var sampleForFit,var profileForFit])
 {
     await FitChecks.Installed(packagesForFit,sampleForFit,profileForFit);return;
@@ -198,8 +206,8 @@ Check(AutomationJournal.PreviewWorthy("cage_input", previewArgs) &&
       !AutomationJournal.PreviewWorthy("cage_ui", JsonSerializer.SerializeToElement(new { action = "observe" }, Store.Wire)),
     "auto-minimize signal is limited to mutating operations");
 
-Check(McpCatalog.Entries.Length == 83 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 83 &&
-      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 83 canonical entries with titles/purposes");
+Check(McpCatalog.Entries.Length == 84 && McpCatalog.Entries.Select(e => e.Name).Distinct().Count() == 84 &&
+      McpCatalog.Entries.All(e => e.Purpose.Length > 0 && e.Title.Length > 0), "MCP tool catalog: 84 canonical entries with titles/purposes");
 await GestureTests.Run(Check, Reject);
 await ControlTests.Run(Check, Reject);
 await StudioTests.Run(Check, Reject);
@@ -219,7 +227,7 @@ Check(McpCatalog.ResolveAlias("ugc_assets") == "cage_ugc_assets" && McpCatalog.R
 var toolCatalogResult = await Mcp.Call(JsonSerializer.SerializeToElement(new { name = "cage_tool_catalog", arguments = new { } }, Store.Wire),
     new Settings(), false, null, CancellationToken.None);
 Check(toolCatalogResult.Text.Contains("cage_genshin_open") && toolCatalogResult.Text.Contains("cage_miliastra_open") &&
-      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":83"),
+      toolCatalogResult.Text.Contains("cage_desktop_watch") && toolCatalogResult.Text.Contains("\"count\":84"),
     "cage_tool_catalog exposes all 83 tools with usage");
 
 // Clone sound remains memory-only and frame offsets remain exact across chunked reads.

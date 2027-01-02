@@ -22,6 +22,7 @@ internal static class McpCatalog
         new("cage_logs", "活动日志", "会话与监测", [], "读取最近 CageUGC 结构化日志。"),
         new("cage_runtimes", "运行库", "会话与监测", [], "检测已安装的运行库与常用工具。"),
         new("cage_windows", "窗口列表", "窗口与画面", ["cage_window_list"], "列出当前分身的可见窗口、句柄、进程、标题和焦点。"),
+        new("cage_media_record","录像与录音","录制中心",[],"申请并管理授权的双桌面录制。先 prepare，再用 planId 和 requestId 启动。"),
         new("cage_audio_status", "分身音频状态", "分身音频", [], "检查输出设备、授权、实际混音格式和当前监听状态。"),
         new("cage_audio_listen", "听取分身声音", "分身音频", [], "听取接下来的分身输出，默认 2 秒，返回 WAV 和电平。可传本分身 pid 限定进程树，includeAudio=false 仅取数值。"),
         new("cage_audio_start", "开始分身监听", "分身音频", [], "在单 AI 模式启动限时缓冲，可传本分身 pid。可边操作边读取，结束后保留 60 秒。"),
